@@ -203,6 +203,7 @@ select {
   <button class="tab-btn" data-tab="sandbox">&#x1f6e1; 沙箱系统</button>
   <button class="tab-btn" data-tab="context">&#x1f4d0; 上下文构成</button>
   <button class="tab-btn" data-tab="memory">&#x1f9e0; 记忆管理</button>
+  <button class="tab-btn" data-tab="init">&#x1f680; 初始化流程</button>
 </div>
 <div id="main">
   <!-- Tab 1: Architecture -->
@@ -242,6 +243,10 @@ select {
     <h3 class="mt-16">关键阶段详解</h3>
     <div class="card" id="loop-detail-phases"></div>
 
+    <!-- Pre-Request Pipeline -->
+    <h3 class="mt-16">用户输入 → API 请求：Pre-Request 流水线</h3>
+    <p class="text-dim text-sm">用户按下 Enter 到 API 请求发出，共 39 个步骤，分为 6 个阶段。标注每个步骤的 Token 影响和 CPU/I/O 特征。</p>
+    <div class="card" id="pre-request-flow"></div>
     <!-- Termination Conditions -->
     <h3 class="mt-16">16种终止条件</h3>
     <div class="card"><table>
@@ -281,6 +286,20 @@ select {
     <p class="text-dim text-sm">partitionToolCalls 如何将工具调用分组为并行/串行执行</p>
     <div class="flex-row mt-8"><button class="action-btn" onclick="runParallelSim()">运行模拟</button></div>
     <div id="parallel-result" class="mt-8"></div>
+    <!-- Tool Execution Architecture -->
+    <h3 class="mt-16">工具执行架构</h3>
+    <p class="text-dim text-sm">当 LLM 返回多个 tool_use 块时，Claude Code 通过 partitionToolCalls + runTools 实现并行/串行混合执行。标注并发安全性、最大并行度、和错误级联策略。</p>
+    <div class="card" id="tool-exec-arch"></div>
+    <!-- Concurrency Classification -->
+    <h3 class="mt-16">并发安全性分类</h3>
+    <div id="tool-concurrency-class"></div>
+    <!-- Partition Example -->
+    <h3 class="mt-16">分区执行示例</h3>
+    <p class="text-dim text-sm">以 LLM 返回 5 个工具调用为例，展示 partitionToolCalls 如何分组、runTools 如何调度。</p>
+    <div class="card" id="tool-partition-example"></div>
+    <!-- Streaming vs Batch -->
+    <h3 class="mt-16">Streaming vs Batch 执行模式</h3>
+    <div class="card" id="tool-exec-modes"></div>
   </div>
   <!-- Tab 4: Agents -->
   <div id="tab-agents" class="tab-content">
@@ -522,6 +541,34 @@ select {
     <h3 class="mt-16">记忆类型探索器</h3>
     <div class="card" id="memory-explorer"></div>
   </div>
+  <!-- Tab: Init Flow -->
+  <div id="tab-init" class="tab-content">
+    <h2>Claude Code 初始化流程</h2>
+    <p class="text-dim text-sm">从终端输入 <code>claude</code> 到 REPL 渲染完成、等待用户输入，共 12 个阶段。标注每个阶段的关键操作、源文件、和耗时特征。</p>
+
+    <!-- Summary Stats -->
+    <div class="card-grid" id="init-stats"></div>
+
+    <!-- Phase Timeline -->
+    <h3 class="mt-16">阶段时间线</h3>
+    <div class="card" id="init-timeline"></div>
+
+    <!-- Phase Detail -->
+    <h3 class="mt-16">各阶段详解</h3>
+    <div id="init-phase-detail"></div>
+
+    <!-- Key Files -->
+    <h3 class="mt-16">关键文件映射</h3>
+    <div class="card" id="init-files"></div>
+
+    <!-- Parallel vs Sequential -->
+    <h3 class="mt-16">并行 vs 串行</h3>
+    <div class="card" id="init-parallel"></div>
+
+    <!-- Fast Path -->
+    <h3 class="mt-16">快速路径（Fast Path）</h3>
+    <div class="card" id="init-fastpath"></div>
+  </div>
 </div>
 <script>
 // ==================== DATA ====================
@@ -603,6 +650,342 @@ const tools = [
 ];
 
 const permPipelineSteps = ['Zod Schema校验','自动允许（只读工具）','投机性分类器','回填缺失权限','Skill权限钩子','插件权限钩子','危险文件检查','安全过滤器','用户确认','PermissionDenied钩子'];
+
+// ==================== INITIALIZATION FLOW DATA ====================
+const initStats = [
+  { value:'12', label:'初始化阶段' },
+  { value:'~200', label:'模块加载数' },
+  { value:'~70', label:'内置命令' },
+  { value:'15+', label:'内置技能' },
+  { value:'11', label:'配置迁移' },
+  { value:'40+', label:'内置工具' },
+  { value:'6', label:'并行预取' },
+  { value:'~2s', label:'典型启动耗时' }
+];
+
+const initPhases = [
+  {
+    phase:'Phase 0',
+    name:'Bootstrap 入口分发',
+    file:'src/entrypoints/cli.tsx',
+    color:'#00d4ff',
+    badge:'快速分派',
+    timing:'~5ms',
+    detail:'<p><strong>核心模式：</strong>动态分发 + 快速路径（zero-import）</p><p>当用户输入 <code>claude</code>，<code>cli.tsx</code> 是第一个执行的文件。它使用一种 <strong>dispatch-through-dynamic-import</strong> 模式来最小化模块加载。</p><h4 style="color:#00d4ff;margin:8px 0">快速路径（无需额外 import）：</h4><ul><li><code>--version / -v / -V</code> → 打印版本号并退出，零模块加载</li><li><code>--dump-system-prompt</code> → 输出系统提示词并退出</li><li><code>--claude-in-chrome-mcp</code> → Chrome MCP 服务器</li><li><code>--daemon-worker</code> → 内部守护进程</li><li><code>ps/logs/attach/kill</code> → 后台会话管理</li></ul><h4 style="color:#00d4ff;margin:8px 0">正常路径（无特殊 flag）：</h4><ul><li>设置 <code>CLAUDE_CODE_SIMPLE=1</code>（如果是 --bare 模式）</li><li><code>startCapturingEarlyInput()</code> — 捕获加载期间的键盘输入</li><li>动态 <code>import(&quot;../main.tsx&quot;)</code> → 调用 <code>cliMain()</code></li></ul>'
+  },
+  {
+    phase:'Phase 1',
+    name:'模块并行预加载',
+    file:'src/main.tsx (top-level)',
+    color:'#7b2ff7',
+    badge:'并行',
+    timing:'~200-500ms',
+    detail:'<p><strong>核心模式：</strong>三个并行预取 + 模块评估时副作用</p><h4 style="color:#7b2ff7;margin:8px 0">并行预取（同时启动，不等完成）：</h4><ul><li><code>profileCheckpoint(&#39;main_tsx_entry&#39;)</code> — 启动性能分析</li><li><code>startMdmRawRead()</code> — macOS/iOS MDM 设置读取（后台）</li><li><code>startKeychainPrefetch()</code> — macOS Keychain OAuth + API Key 预取（后台）</li></ul><h4 style="color:#7b2ff7;margin:8px 0">模块加载（~200 个模块）：</h4><ul><li>React, Ink (终端渲染框架), Commander (CLI 框架)</li><li>bootstrap state, config, auth, tools, commands</li><li>skills, plugins, MCP, LSP, 记忆系统</li></ul><ul><li><code>profileCheckpoint(&#39;main_tsx_imports_loaded&#39;)</code> — 记录加载完成</li><li><code>isBeingDebugged()</code> — 调试器检测，如果是调试模式则退出</li></ul>'
+  },
+  {
+    phase:'Phase 2',
+    name:'CLI 框架初始化',
+    file:'src/main.tsx → main()',
+    color:'#00ff88',
+    badge:'串行',
+    timing:'~10ms',
+    detail:'<p><strong>核心操作：</strong>环境设置 + URL 处理 + 非交互式检测</p><ul><li>Windows PATH 劫持防护：<code>NoDefaultCurrentDirectoryInExePath = &#39;1&#39;</code></li><li>警告处理器 + SIGINT 信号处理</li><li><code>cc://</code> 或 <code>cc+unix://</code> URL 深链处理</li><li>特殊命令处理：<code>claude assistant</code>, <code>claude ssh</code></li><li>非交互式检测：<code>isNonInteractive = hasPrintFlag || hasInitOnlyFlag || hasSdkUrl || !process.stdout.isTTY</code></li><li>设置 <code>CLAUDE_CODE_ENTRYPOINT</code> 和 <code>clientType</code></li><li><code>eagerLoadSettings()</code> — 解析 <code>--settings</code> 和 <code>--setting-sources</code> flags</li><li>调用 <code>await run()</code></li></ul>'
+  },
+  {
+    phase:'Phase 3',
+    name:'Commander 命令注册 + preAction 钩子',
+    file:'src/main.tsx → run()',
+    color:'#ffd93d',
+    badge:'preAction',
+    timing:'~50ms',
+    detail:'<p><strong>核心模式：</strong>Commander 命令定义 + preAction 钩子（所有命令执行前触发）</p><h4 style="color:#ffd93d;margin:8px 0">~100 个 CLI flags/options 定义</h4><h4 style="color:#ffd93d;margin:8px 0">preAction 钩子执行顺序：</h4><ol><li><code>ensureMdmSettingsLoaded()</code> — 等待 MDM 设置完成</li><li><code>ensureKeychainPrefetchCompleted()</code> — 等待 Keychain 预取完成</li><li><strong><code>init()</code></strong> — 核心初始化（见 Phase 3.5，memoized，只执行一次）</li><li><code>process.title = &#39;claude&#39;</code> — 设置进程名</li><li><code>initSinks()</code> — 初始化日志和分析 sink</li><li>处理 <code>--plugin-dir</code> 内联插件</li><li><code>runMigrations()</code> — 11 个版本的配置迁移</li><li>后台触发：<code>loadRemoteManagedSettings()</code> + <code>loadPolicyLimits()</code></li></ol>'
+  },
+  {
+    phase:'Phase 3.5',
+    name:'init() 核心初始化',
+    file:'src/entrypoints/init.ts',
+    color:'#ff6b6b',
+    badge:'memoized',
+    timing:'~100ms',
+    detail:'<p><strong>核心模式：</strong>memoized async 函数，全局只执行一次</p><ol><li><code>enableConfigs()</code> — 启用配置读取，验证配置文件完整性</li><li><code>applySafeConfigEnvironmentVariables()</code> — 在信任对话框前应用安全环境变量</li><li><code>applyExtraCACertsFromConfig()</code> — 应用自定义 CA 证书（在任何 TLS 连接前）</li><li><code>setupGracefulShutdown()</code> — 注册优雅退出处理器</li><li>加载分析（1P 事件日志 + GrowthBook）— 后台触发，不阻塞</li><li><code>populateOAuthAccountInfoIfNeeded()</code> — 填充 OAuth 账户信息缓存</li><li><code>initJetBrainsDetection()</code> — 检测 JetBrains IDE</li><li><code>detectCurrentRepository()</code> — 检测 GitHub 仓库</li><li>远程托管设置加载（如果符合条件）</li><li>策略限制加载（如果符合条件）</li><li><code>recordFirstStartTime()</code> — 记录首次启动时间</li><li><code>configureGlobalMTLS()</code> — 配置 mTLS</li><li><code>configureGlobalAgents()</code> — 配置 HTTP 代理</li><li><code>preconnectAnthropicApi()</code> — 预热到 Anthropic API 的 TCP+TLS 连接</li><li>CCR 上游代理（如果 CLAUDE_CODE_REMOTE）</li><li><code>setShellIfWindows()</code> — Windows 上设置 git-bash</li><li>注册 LSP 管理器清理</li><li>注册 swarm 团队清理</li><li><code>ensureScratchpadDir()</code> — 确保草稿目录</li></ol>'
+  },
+  {
+    phase:'Phase 4',
+    name:'命令 Action 处理器',
+    file:'src/main.tsx (action handler)',
+    color:'#c084fc',
+    badge:'并行',
+    timing:'~100ms',
+    detail:'<p><strong>核心模式：</strong>工具初始化 + 插件/技能注册 + 并行 setup</p><ul><li>--bare 模式处理</li><li>提取所有 CLI 选项（权限模式、工具、MCP 配置、系统提示词等）</li><li><code>initializeToolPermissionContext()</code> — 设置工具权限</li><li><strong>MCP 配置加载</strong> — 作为 Promise 启动（与 setup 重叠）</li><li><code>maybeActivateProactive()</code> / <code>maybeActivateBrief()</code> — 激活主动/简洁模式</li><li><code>getTools(toolPermissionContext)</code> — 构建工具列表</li><li><code>initBuiltinPlugins()</code> — 注册内置插件（同步）</li><li><code>initBundledSkills()</code> — 注册所有内置技能（update-config, keybindings, verify, debug, remember, simplify, batch 等）</li><li><strong>三路并行：</strong><code>setup()</code> + <code>getCommands()</code> + <code>getAgentDefinitionsWithOverrides()</code></li></ul>'
+  },
+  {
+    phase:'Phase 5',
+    name:'setup() 会话初始化',
+    file:'src/setup.ts',
+    color:'#e74c3c',
+    badge:'后台任务',
+    timing:'~50ms',
+    detail:'<p><strong>核心操作：</strong>环境验证 + 工作区 + 后台预取</p><h4 style="color:#e74c3c;margin:8px 0">同步操作：</h4><ul><li>验证 Node.js 版本 >= 18</li><li>设置自定义 session ID</li><li>UDS 消息服务器启动（Mac/Linux，非 bare 模式）</li><li>终端备份恢复（iTerm2, Terminal.app）</li><li><code>setCwd(cwd)</code> — 设置工作目录</li><li><code>captureHooksConfigSnapshot()</code> — 捕获 hooks 配置快照</li><li><code>initializeFileChangedWatcher(cwd)</code> — 初始化文件变更监视器</li><li><strong>Worktree 创建</strong>（如果 --worktree flag）</li></ul><h4 style="color:#e74c3c;margin:8px 0">后台任务（不阻塞）：</h4><ul><li><code>initSessionMemory()</code> — 注册记忆钩子</li><li><code>initContextCollapse()</code> — 初始化上下文折叠</li><li><code>lockCurrentVersion()</code> — 防止版本删除</li></ul><h4 style="color:#e74c3c;margin:8px 0">并行预取：</h4><ul><li><code>getCommands(projectRoot)</code> — 加载命令</li><li><code>loadPluginHooks()</code> + <code>setupPluginHookHotReload()</code></li><li>Attribution 钩子（ant-only）</li><li>Session 文件访问钩子</li><li>Team Memory 监视器</li></ul><h4 style="color:#e74c3c;margin:8px 0">最终：</h4><ul><li><code>initSinks()</code> — 附加错误日志和分析 sink</li><li><code>logEvent(&#39;tengu_started&#39;, {})</code> — 最早的"进程启动"信标</li><li>权限验证 <code>--dangerously-skip-permissions</code></li><li>记录上一会话的 <code>tengu_exit</code> 数据</li></ul>'
+  },
+  {
+    phase:'Phase 6',
+    name:'命令加载（getCommands）',
+    file:'src/commands.ts',
+    color:'#00d4ff',
+    badge:'memoized by cwd',
+    timing:'~20ms',
+    detail:'<p><strong>核心模式：</strong>多源命令聚合，按 cwd memoize</p><ol><li><strong>内置命令</strong>（~70个）：addDir, clear, compact, config, help, login, logout, mcp, model 等</li><li><strong>内部命令</strong>（ant 员工）：backfillSessions, bughunter, antTrace 等</li><li><strong>技能目录</strong>：<code>getSkillDirCommands(cwd)</code> — 读取 <code>.claude/skills/</code></li><li><strong>插件技能</strong>：<code>getPluginSkills()</code> — 插件提供的技能</li><li><strong>内置技能</strong>：<code>getBundledSkills()</code> — CLI 附带的技能</li><li><strong>内置插件技能</strong>：<code>getBuiltinPluginSkillCommands()</code></li><li><strong>插件命令</strong>：<code>getPluginCommands()</code> — 已安装插件的命令</li><li><strong>工作流命令</strong>（功能门控）</li></ol>'
+  },
+  {
+    phase:'Phase 7',
+    name:'Setup Screens（信任对话框等）',
+    file:'src/interactiveHelpers.tsx → showSetupScreens()',
+    color:'#7b2ff7',
+    badge:'交互式',
+    timing:'用户交互',
+    detail:'<p><strong>核心模式：</strong>交互式对话框序列（仅交互式会话，跳过 -p/--print）</p><ol><li><strong>Onboarding 对话框</strong> — 如果 <code>hasCompletedOnboarding</code> 为 false 或未设置主题</li><li><strong>TrustDialog</strong> — 如果 CWD 未被信任。警告未信任的仓库和 CLAUDE.md 外部包含。信任后：<ul><li><code>setSessionTrustAccepted(true)</code></li><li>重置并重新初始化 GrowthBook（带 auth headers）</li><li><code>getSystemContext()</code> — 获取 git 状态、系统信息</li><li><code>handleMcpjsonServerApprovals()</code> — 批准 mcp.json 中的 MCP 服务器</li></ul></li><li><strong>CLAUDE.md 外部包含对话框</strong> — 如果需要审批</li><li><code>updateGithubRepoPathMapping()</code> — 注册仓库路径</li><li><code>applyConfigEnvironmentVariables()</code> — 应用设置中的所有环境变量</li><li><code>initializeTelemetryAfterTrust()</code> — 初始化 OpenTelemetry（懒加载 ~400KB）</li><li>GroveDialog（如果符合企业策略更新条件）</li><li><strong>API Key 审批对话框</strong> — 如果检测到新的 ANTHROPIC_API_KEY</li><li>BypassPermissionsModeDialog — 如果使用 <code>--dangerously-skip-permissions</code></li><li>AutoModeOptInDialog — 如果自动模式已解决且未选择</li><li>Dev channels 确认对话框</li></ol><p style="color:#ff6b6b">如果用户在信任对话框后设置了 <code>process.exitCode</code>，跳过所有后续初始化并退出。</p>'
+  },
+  {
+    phase:'Phase 8',
+    name:'信任后初始化',
+    file:'src/main.tsx (post-setup)',
+    color:'#00ff88',
+    badge:'并行预取',
+    timing:'~100ms',
+    detail:'<p><strong>核心模式：</strong>服务初始化 + 后台预取</p><ul><li><code>initializeLspServerManager()</code> — 初始化插件的 LSP 服务器</li><li>设置验证错误对话框（如果有）</li><li><strong>后台预取：</strong>配额、bootstrap 数据、passes、fast mode</li><li>MCP 配置解析和资源预取</li><li><code>processSessionStartHooks(&#39;startup&#39;, ...)</code> — 运行 SessionStart 钩子</li><li>插件版本初始化</li><li><code>registerSession()</code> — 注册会话（用于并发会话检测）</li><li><code>startDeferredPrefetches()</code> — 延迟预取：<ul><li>initUser, getUserContext, system context, tips</li><li>file counts, analytics gates</li><li>model capabilities, change detectors</li></ul></li></ul>'
+  },
+  {
+    phase:'Phase 9',
+    name:'Ink Root 创建 + REPL 启动',
+    file:'src/main.tsx → launchRepl()',
+    color:'#ffd93d',
+    badge:'渲染',
+    timing:'~200ms',
+    detail:'<p><strong>核心操作：</strong>React/Ink 渲染树创建 + REPL 挂载</p><ul><li>创建 Ink root：<code>root = await createRoot(ctx.renderOptions)</code>（包裹 ThemeProvider）</li><li>记录 <code>tengu_timer</code> 启动事件</li><li>如果是 <code>--continue</code> 或 <code>--resume</code>：加载对话历史和状态</li><li>正常路径：<ul><li>构建初始应用状态</li><li>处理 SessionStart 钩子的消息</li><li>处理深链 banner</li><li><strong>调用 <code>launchRepl(root, { ... }, renderAndRun)</code></strong></li></ul></li></ul>'
+  },
+  {
+    phase:'Phase 10',
+    name:'REPL 组件挂载',
+    file:'src/screens/REPL.tsx',
+    color:'#ff6b6b',
+    badge:'首次渲染',
+    timing:'~100ms',
+    detail:'<p><strong>核心操作：</strong>REPL React 组件挂载 + 状态初始化</p><ul><li>读取环境变量门控（标题禁用、moreRight、虚拟滚动、消息操作）</li><li>从初始 props 设置状态（agent 定义、命令、工具）</li><li><code>useSkillsChange()</code> — 监视技能文件变更并重载命令</li><li>通过 <code>getTools(toolPermissionContext)</code> 初始化本地工具</li><li>设置动态 MCP 配置状态</li></ul><h4 style="color:#ff6b6b;margin:8px 0">useEffect 钩子序列：</h4><ul><li>从磁盘引导本地 agent 转录</li><li>命令队列处理</li><li>后台会话管理</li><li>Swarm 初始化</li><li>IDE 集成</li><li>各种通知和调查</li></ul><h4 style="color:#ff6b6b;margin:8px 0">首次渲染后：</h4><ul><li><code>startDeferredPrefetches()</code> 被调用</li><li><code>seedEarlyInput()</code> — 重放加载期间捕获的键盘输入</li><li><strong>REPL 渲染完成，等待用户输入</strong></li></ul>'
+  }
+];
+
+const initKeyFiles = [
+  { file:'src/entrypoints/cli.tsx', role:'入口点', desc:'快速路径分发，动态 import main.tsx' },
+  { file:'src/main.tsx', role:'CLI 主逻辑', desc:'Commander 设置、action handler、REPL 启动' },
+  { file:'src/entrypoints/init.ts', role:'核心初始化', desc:'配置、优雅退出、分析、网络、scratchpad' },
+  { file:'src/setup.ts', role:'会话设置', desc:'UDS、终端备份、worktree、后台任务、预取' },
+  { file:'src/bootstrap/state.ts', role:'全局状态', desc:'1500+ 行 session state 单例（getters/setters）' },
+  { file:'src/utils/config.ts', role:'配置加载', desc:'全局/项目配置、缓存、信任对话框逻辑' },
+  { file:'src/utils/auth.ts', role:'认证', desc:'OAuth 令牌管理、API Key helpers、auth 状态' },
+  { file:'src/commands.ts', role:'命令注册', desc:'getCommands()、技能/插件命令加载' },
+  { file:'src/skills/bundled/index.ts', role:'内置技能', desc:'技能注册（update-config, keybindings, simplify 等）' },
+  { file:'src/plugins/bundled/index.ts', role:'内置插件', desc:'内置插件初始化' },
+  { file:'src/interactiveHelpers.tsx', role:'交互助手', desc:'showSetupScreens() — 信任对话框、onboarding、CLAUDE.md 包含' },
+  { file:'src/screens/REPL.tsx', role:'REPL 组件', desc:'主 REPL React 组件 — 输入、消息显示、query 循环' },
+  { file:'src/replLauncher.tsx', role:'REPL 启动器', desc:'导入 App 和 REPL 组件并渲染的薄包装' },
+  { file:'src/ink.ts', role:'Ink 渲染', desc:'Ink 终端渲染包装 + ThemeProvider' },
+  { file:'src/QueryEngine.ts', role:'查询引擎', desc:'发送消息到 Anthropic API、处理工具调用' }
+];
+
+const initFastPaths = [
+  { flag:'--version / -v / -V', modules:0, desc:'打印版本号，零模块加载' },
+  { flag:'--dump-system-prompt', modules:'~10', desc:'输出渲染后的系统提示词' },
+  { flag:'--claude-in-chrome-mcp', modules:'~30', desc:'Chrome MCP 服务器' },
+  { flag:'--daemon', modules:'~50', desc:'守护进程监督模式' },
+  { flag:'--bare', modules:'~200', desc:'简化模式，设置 CLAUDE_CODE_SIMPLE=1' },
+  { flag:'(normal)', modules:'~200', desc:'完整初始化，REPL 启动' }
+];
+
+// ==================== PRE-REQUEST PIPELINE DATA ====================
+const preRequestPhases = [
+  {
+    phase:'P0',
+    name:'REPL 输入捕获',
+    file:'REPL.tsx → handlePromptSubmit',
+    color:'#00d4ff',
+    badge:'CPU',
+    tokens:'0',
+    steps:[
+      { name:'onSubmit 捕获', desc:'useCallback 捕获用户输入文本，queryGuard.reserve() 防止并发查询', cpu:true },
+      { name:'executeUserInput', desc:'分号分割的命令队列，processUserInput() 逐个处理，onQuery 进入 queryLoop', cpu:true },
+      { name:'processUserInput', desc:'图片压缩、附件提取、斜杠命令路由、UserPromptSubmit 钩子执行', cpu:true },
+    ]
+  },
+  {
+    phase:'P1',
+    name:'CLAUDE.md + 上下文加载',
+    file:'context.ts / claudemd.ts',
+    color:'#7b2ff7',
+    badge:'I/O (memoized)',
+    tokens:'~2K-6K',
+    steps:[
+      { name:'getMemoryFiles()', desc:'Managed → User → Project → Local → AutoMem → TeamMem 优先级加载，@include 展开（≤5层），条件规则 paths: glob 匹配', cpu:false, io:true },
+      { name:'getUserContext()', desc:'返回 { claudeMd, currentDate }，memoized，systemPromptInjection 变更时清除', cpu:false, io:true },
+      { name:'getSystemContext()', desc:'git status + git diff --stat + cacheBreaker，memoized', cpu:false, io:true },
+      { name:'fetchSystemPromptParts()', desc:'Promise.all 并行获取：defaultSystemPrompt + userContext + systemContext。customSystemPrompt 设置时跳过', cpu:false, io:true },
+    ]
+  },
+  {
+    phase:'P2',
+    name:'queryLoop 入口 + 预取',
+    file:'QueryEngine.ts → query.ts',
+    color:'#c084fc',
+    badge:'CPU + I/O',
+    tokens:'0',
+    steps:[
+      { name:'submitMessage()', desc:'Entry point，组装 systemPrompt 数组，processUserInput()，recordTranscript()，创建 query() 调用', cpu:true },
+      { name:'Memory 预取', desc:'startRelevantMemoryPrefetch() 异步预取相关会话记忆，fire-and-forget 不阻塞', cpu:false, io:true },
+      { name:'Skill 发现预取', desc:'预取技能定义文件，可能被注入系统提示词', cpu:false, io:true },
+    ]
+  },
+  {
+    phase:'P3',
+    name:'消息裁剪 + 压缩级联',
+    file:'messages.ts / query.ts / autoCompact.ts',
+    color:'#e74c3c',
+    badge:'CPU',
+    tokens:'减少',
+    steps:[
+      { name:'Compact Boundary', desc:'getMessagesAfterCompactBoundary() 剥离上次压缩边界前的历史消息', cpu:true },
+      { name:'Tool Result Budget', desc:'applyToolResultBudget() 按消息聚合大小限制，超限结果持久化到磁盘返回预览', cpu:false, io:true },
+      { name:'Snip Compact', desc:'snipCompactIfNeeded() feature-gated，上下文过大时从历史中移除消息', cpu:true },
+      { name:'Microcompact', desc:'microcompact() 将最近的 tool_use + tool_result 对压缩为摘要形式', cpu:true },
+      { name:'Context Collapse', desc:'contextCollapse.applyCollapsesIfNeeded() feature-gated，折叠冗余/过时的消息区域', cpu:true },
+    ]
+  },
+  {
+    phase:'P4',
+    name:'自动压缩（超限触发）',
+    file:'autoCompact.ts',
+    color:'#ffd93d',
+    badge:'I/O (Haiku API)',
+    tokens:'大幅减少',
+    steps:[
+      { name:'shouldAutoCompact()', desc:'检查 token 数是否超过阈值（context window - 13K buffer）', cpu:true },
+      { name:'Session Memory 优先', desc:'优先尝试 Session Memory 压缩（<10ms，无 LLM 调用，复用已有摘要）', cpu:true },
+      { name:'Haiku 回退', desc:'失败则调用 Haiku 生成 9 章摘要（5-30s），熔断器 MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3', cpu:false, io:true },
+      { name:'Token 阻断检查', desc:'计算 token 警告状态，超过模型最大值则返回错误消息，阻止 API 调用', cpu:true },
+    ]
+  },
+  {
+    phase:'P5',
+    name:'API 请求最终组装',
+    file:'claude.ts / api.ts',
+    color:'#00ff88',
+    badge:'CPU',
+    tokens:'~10K-16K',
+    steps:[
+      { name:'Model 解析', desc:'处理 Bedrock 推理 profile ARN', cpu:true },
+      { name:'Tool Schema 构建', desc:'toolToAPISchema() 为每个工具生成 BetaTool schema，含 strict mode、defer_loading、cache_control', cpu:true },
+      { name:'消息规范化', desc:'normalizeMessagesForAPI(): 合并连续 user 消息，过滤非 API 类型，normalizeToolInputForAPI()', cpu:true },
+      { name:'Tool-Search 字段剥离', desc:'stripToolSearchFieldsFromMessages() 移除 caller 和 tool_reference', cpu:true },
+      { name:'Tool Result 配对修复', desc:'ensureToolResultPairing() 修复孤立的 tool_use/tool_result 块', cpu:true },
+      { name:'Media 上限', desc:'stripExcessMediaItems() 限制 media items ≤ 100', cpu:true },
+      { name:'System Prompt 组装', desc:'attribution header + CLI prefix + systemPrompt + advisor + chrome instructions → buildSystemPromptBlocks()', cpu:true },
+      { name:'MCP Instructions Delta', desc:'getMcpInstructionsDelta() 增量推送新增的 MCP 服务器指令', cpu:true },
+      { name:'Pre-Request Hooks', desc:'检查/修改参数、添加 headers、或中止请求', cpu:true },
+      { name:'Beta Header Latching', desc:'afk/fast_mode/cache_editing/thinking_clear beta headers', cpu:true },
+      { name:'Prompt State 记录', desc:'recordPromptState() 记录当前状态用于未来缓存断裂检测', cpu:true },
+      { name:'OpenTelemetry Span', desc:'startLLMRequestSpan() 启动追踪 span', cpu:true },
+    ]
+  },
+  {
+    phase:'P6',
+    name:'参数组装 + 发送',
+    file:'claude.ts',
+    color:'#ff6b6b',
+    badge:'CPU → I/O',
+    tokens:'最终',
+    steps:[
+      { name:'paramsFromContext()', desc:'组装最终 params 对象：addCacheBreakpoints() 添加 cache_control 标记', cpu:true },
+      { name:'Prepend User Context', desc:'prependUserContext() 在消息头部注入 <system-reminder> 包装的 CLAUDE.md', cpu:true },
+      { name:'速率限制检查', desc:'检查速率限制是否生效，可能延迟或排队请求', cpu:true },
+      { name:'成本预算验证', desc:'检查剩余成本预算是否足够，预算不足则中止', cpu:true },
+      { name:'API 请求发出', desc:'anthropic.beta.messages.create({ ...params, stream: true }) SSE 流式发送', cpu:false, net:true },
+    ]
+  }
+];
+
+// ==================== TOOL EXECUTION DATA ====================
+const concurrencySafeTools = [
+  { name:'Read', file:'FileReadTool.ts', desc:'读取文件，纯 I/O' },
+  { name:'Glob', file:'GlobTool.ts', desc:'文件路径匹配' },
+  { name:'Grep', file:'GrepTool.ts', desc:'文件内容搜索' },
+  { name:'WebFetch', file:'WebFetchTool.ts', desc:'网页内容获取' },
+  { name:'WebSearch', file:'WebSearchTool.ts', desc:'搜索引擎查询' },
+  { name:'Agent', file:'AgentTool.tsx', desc:'子任务委派' },
+  { name:'AskUserQuestion', file:'AskUserQuestionTool.tsx', desc:'向用户提问' },
+  { name:'EnterPlanMode', file:'EnterPlanModeTool.ts', desc:'进入规划模式' },
+  { name:'ExitPlanModeV2', file:'ExitPlanModeV2Tool.ts', desc:'退出规划模式' },
+  { name:'Config', file:'ConfigTool.ts', desc:'配置查询' },
+  { name:'LSP', file:'LSPTool.ts', desc:'语言服务器协议' },
+  { name:'Brief', file:'BriefTool.ts', desc:'简洁模式工具' },
+  { name:'ListMcpResources', file:'ListMcpResourcesTool.ts', desc:'列出 MCP 资源' },
+  { name:'ReadMcpResource', file:'ReadMcpResourceTool.ts', desc:'读取 MCP 资源' },
+  { name:'ToolSearch', file:'ToolSearchTool.ts', desc:'工具搜索' },
+  { name:'SyntheticOutput', file:'SyntheticOutputTool.ts', desc:'合成输出' },
+  { name:'TaskCreate/Get/List/Update/Stop', file:'Task*.ts', desc:'任务管理全套' },
+  { name:'ScheduleCron (CronList)', file:'ScheduleCronTool.ts', desc:'定时任务列表' },
+  { name:'RemoteTrigger', file:'RemoteTriggerTool.ts', desc:'远程触发' },
+  { name:'MCP 工具 (全部)', file:'mcp/client.ts', desc:'readOnlyHint: true' },
+];
+
+const conditionalTools = [
+  { name:'Bash', condition:'isReadOnly(input)', desc:'仅只读命令（ls, cat, grep, git status, pwd, find, head, tail, wc）' },
+  { name:'TaskOutput', condition:'isReadOnly(input)', desc:'仅读取模式' },
+  { name:'McpAuthTool', condition:'isReadOnly', desc:'委托到 readOnly 检查' },
+];
+
+const serialTools = [
+  { name:'Write', desc:'写入文件，修改磁盘状态' },
+  { name:'Edit', desc:'编辑文件内容' },
+  { name:'NotebookEdit', desc:'编辑 Jupyter notebook' },
+  { name:'Bash (非只读)', desc:'写操作命令（rm, mv, cp, npm install 等）' },
+  { name:'KillShell', desc:'终止后台进程' },
+  { name:'SendMessageTool', desc:'发送消息到其他进程' },
+  { name:'PowerShell', desc:'PowerShell 执行' },
+  { name:'Sleep', desc:'延迟执行' },
+  { name:'EnterWorktree', desc:'创建工作树' },
+  { name:'CronCreate/Delete', desc:'创建/删除定时任务' },
+];
+
+const partitionExample = {
+  input:[
+    { name:'Read(file1)', safe:true },
+    { name:'Read(file2)', safe:true },
+    { name:'Grep(pattern)', safe:true },
+    { name:'Write(file3)', safe:false },
+    { name:'Bash(git status)', safe:true, note:'read-only' }
+  ],
+  batches:[
+    { idx:0, type:'concurrent', tools:['Read(file1)','Read(file2)','Grep(pattern)'], desc:'3 个并发安全工具合并为 1 个并行批次，通过 all() 执行（上限 10 并发）', color:'#00ff88' },
+    { idx:1, type:'serial', tools:['Write(file3)'], desc:'非并发安全工具，独立串行批次。必须等待 Batch 0 全部完成后才开始', color:'#ff6b6b' },
+    { idx:2, type:'concurrent', tools:['Bash(git status)'], desc:'只读 bash 命令，isReadOnly() 返回 true。独立批次，无其他工具可并行', color:'#00ff88' },
+  ]
+};
+
+const toolExecPipeline = [
+  { step:1, name:'partitionToolCalls', file:'toolOrchestration.ts', desc:'遍历 ToolUseBlock[]，isConcurrencySafe(input) 决定批次归属。连续安全工具合并，非安全工具独立批次', cpu:true },
+  { step:2, name:'runTools 分发', file:'toolOrchestration.ts', desc:'遍历 batches：并发批次 → runToolsConcurrently()，串行批次 → runToolsSerially()', cpu:true },
+  { step:3, name:'PreToolUse Hooks', file:'toolExecution.ts', desc:'runPreToolUseHooks()：hookPermissionResult、输入修改、继续阻止', cpu:false, io:true },
+  { step:4, name:'权限解析', file:'toolExecution.ts', desc:'resolveHookPermissionDecision() + canUseTool()：规则、分类器、交互提示', cpu:false, io:true },
+  { step:5, name:'Bash 语义分析', file:'bashPermissions.ts', desc:'AST 安全解析（tree-sitter），checkSemantics/ checkPathConstraints/ checkSedConstraints', cpu:true },
+  { step:6, name:'投机性分类器', file:'bashPermissions.ts', desc:'startSpeculativeClassifierCheck()：Haiku API 调用判断 bash 命令安全性，后台运行不阻塞', cpu:false, io:true },
+  { step:7, name:'tool.call()', file:'各工具实现', desc:'权限通过后实际执行工具。Bash → exec()，Read → fs.readFile() 等', cpu:false, io:true },
+  { step:8, name:'结果处理', file:'toolExecution.ts', desc:'addToolResult()：processToolResultBlock() 处理大小限制，构建 tool_result 内容块', cpu:true },
+  { step:9, name:'Context Modifier', file:'toolOrchestration.ts', desc:'工具返回的 contextModifier 函数更新 ToolUseContext。并发批次完成后顺序应用', cpu:true },
+  { step:10, name:'注入回对话', file:'query.ts', desc:'tool_result 作为 user 消息注入 → 回到消息规范化 → 继续 queryLoop', cpu:true },
+];
+
+const execModes = [
+  { name:'Batch Mode (runTools)', desc:'等待 LLM 返回所有 tool_use 后，一次性 partition + 执行。默认路径', color:'#7b2ff7', features:['完整批次分区','Context Modifier 支持','独立错误隔离'] },
+  { name:'Streaming Mode (StreamingToolExecutor)', desc:'LLM 流式返回 tool_use 时，逐个添加到队列，满足条件即执行。Feature-gated', color:'#00ff88', features:['增量工具添加','顺序保持结果','Bash 错误级联取消'] },
+];
 
 const agentModes = {
   fresh: {
@@ -2005,6 +2388,7 @@ function showStartup(i) {
 function renderLoop() {
   renderLoopFullFlow();
   renderLoopDetailPhases();
+  renderPreRequestFlow();
   const tb = document.getElementById('terminal-conditions');
   tb.innerHTML = terminalConditions.map((t,i) => `<tr><td>${i+1}</td><td><code>${t.c}</code></td><td><span class="tag ${t.cat==='正常'?'tag-ro':t.cat==='错误'?'tag-rw':t.cat==='限制'?'tag-parallel':t.cat==='SDK'?'tag-serial':t.cat==='用户'?'tag-confirm':'tag-auto'}">${t.cat}</span></td><td class="text-dim">${t.t}</td></tr>`).join('');
 }
@@ -2511,6 +2895,14 @@ function runParallelSim() {
       <div class="flex-row mt-8">${ser.map(c=>`<span class="tag tag-serial">${c.name}</span>`).join('')}</div>
       <div class="text-sm text-dim mt-8">顺序执行 — 每个工具结果注入后再执行下一个</div></div>
     <div class="text-sm text-dim mt-8">逻辑：<code>partitionToolCalls()</code> 检查 <code>isConcurrencySafe(toolName)</code> 并分组。串行工具在并行批次完成后执行。</div>`;
+}
+
+// ==================== RENDER: Tool Execution Architecture ====================
+function renderToolExecutionSections() {
+  renderToolExecArch();
+  renderToolConcurrency();
+  renderPartitionExample();
+  renderExecModes();
 }
 
 // ==================== RENDER: Agents ====================
@@ -4698,6 +5090,271 @@ function renderMemoryExplorer() {
   };
 }
 
+// ==================== PRE-REQUEST PIPELINE RENDER ====================
+function renderPreRequestFlow() {
+  const el = document.getElementById('pre-request-flow');
+  if (!el) return;
+  let html = '';
+  preRequestPhases.forEach((phase, pi) => {
+    html += `<h4 style="color:${phase.color};font-size:14px;margin:${pi===0?'0':'16px'} 0 8px">${phase.phase}: ${phase.name}</h4>
+      <div style="display:flex;gap:8px;margin-bottom:8px;align-items:center">
+        <span style="color:var(--text-dim);font-size:13px"><code>${phase.file}</code></span>
+        <span class="tag tag-ro">${phase.badge}</span>
+        <span style="color:var(--text-dim);font-size:13px;margin-left:auto">Token: ${phase.tokens}</span>
+      </div>`;
+    phase.steps.forEach(s => {
+      let badge = '';
+      if (s.cpu) badge = '<span style="background:#7b2ff7;color:#fff;padding:1px 6px;border-radius:2px;font-size:12px;font-weight:bold">CPU</span>';
+      else if (s.io) badge = '<span style="background:#c084fc;color:#fff;padding:1px 6px;border-radius:2px;font-size:12px;font-weight:bold">I/O</span>';
+      else if (s.net) badge = '<span style="background:#ffd93d;color:#000;padding:1px 6px;border-radius:2px;font-size:12px;font-weight:bold">NET</span>';
+      html += `<div style="display:flex;align-items:flex-start;gap:8px;padding:6px 10px;margin-bottom:3px;background:var(--bg-card);border-radius:4px">
+        ${badge}
+        <div><span style="color:var(--text-primary);font-size:14px;font-weight:500">${s.name}</span>
+        <div style="color:var(--text-dim);font-size:13px">${s.desc}</div></div>
+      </div>`;
+    });
+  });
+  el.innerHTML = html;
+}
+
+// ==================== TOOL EXECUTION RENDER ====================
+function renderToolExecArch() {
+  const el = document.getElementById('tool-exec-arch');
+  if (!el) return;
+  let html = `<h4 style="color:#00d4ff;font-size:14px;margin:0 0 12px">执行流水线（10步）</h4>`;
+  toolExecPipeline.forEach((step, i) => {
+    const badge = step.cpu ? '<span style="background:#7b2ff7;color:#fff;padding:1px 6px;border-radius:2px;font-size:12px;font-weight:bold">CPU</span>' :
+                              '<span style="background:#c084fc;color:#fff;padding:1px 6px;border-radius:2px;font-size:12px;font-weight:bold">I/O</span>';
+    html += `<div style="display:flex;align-items:flex-start;gap:8px;padding:8px 10px;margin-bottom:4px;background:var(--bg-card);border-radius:4px;border-left:3px solid ${step.cpu?'#7b2ff7':'#c084fc'}">
+      <span style="background:var(--bg-tertiary);color:var(--accent);padding:2px 8px;border-radius:3px;font-size:13px;font-weight:bold;min-width:30px;text-align:center">${step.step}</span>
+      ${badge}
+      <div><span style="color:var(--text-primary);font-size:14px;font-weight:500">${step.name}</span>
+      <div style="color:var(--text-dim);font-size:13px"><code>${step.file}</code> — ${step.desc}</div></div>
+    </div>`;
+  });
+  el.innerHTML = html;
+}
+
+function renderToolConcurrency() {
+  const el = document.getElementById('tool-concurrency-class');
+  if (!el) return;
+  let html = '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px">';
+
+  // Concurrent-safe column
+  html += `<div><h4 style="color:#00ff88;font-size:14px;margin:0 0 8px">&#x2705; 并发安全（${concurrencySafeTools.length} 个）</h4>
+    <div style="font-size:12px;color:var(--text-dim);margin-bottom:6px">isConcurrencySafe() = true，可并行执行</div>`;
+  concurrencySafeTools.forEach(t => {
+    html += `<div style="padding:3px 6px;margin-bottom:2px;background:rgba(0,255,136,0.05);border-radius:3px;font-size:13px">
+      <strong style="color:#00ff88">${t.name}</strong> <span style="color:var(--text-dim)">${t.desc}</span></div>`;
+  });
+  html += '</div>';
+
+  // Conditional column
+  html += `<div><h4 style="color:#ffd93d;font-size:14px;margin:0 0 8px">&#x26a0; 条件并发（${conditionalTools.length} 个）</h4>
+    <div style="font-size:12px;color:var(--text-dim);margin-bottom:6px">取决于输入参数</div>`;
+  conditionalTools.forEach(t => {
+    html += `<div style="padding:3px 6px;margin-bottom:2px;background:rgba(255,217,61,0.05);border-radius:3px;font-size:13px">
+      <strong style="color:#ffd93d">${t.name}</strong><br><span style="color:var(--text-dim)">${t.condition}</span><br><span style="color:var(--text-secondary)">${t.desc}</span></div>`;
+  });
+  html += '</div>';
+
+  // Serial column
+  html += `<div><h4 style="color:#ff6b6b;font-size:14px;margin:0 0 8px">&#x274c; 串行（${serialTools.length} 个）</h4>
+    <div style="font-size:12px;color:var(--text-dim);margin-bottom:6px">默认 isConcurrencySafe = false</div>`;
+  serialTools.forEach(t => {
+    html += `<div style="padding:3px 6px;margin-bottom:2px;background:rgba(255,107,107,0.05);border-radius:3px;font-size:13px">
+      <strong style="color:#ff6b6b">${t.name}</strong> <span style="color:var(--text-dim)">${t.desc}</span></div>`;
+  });
+  html += '</div></div>';
+  el.innerHTML = html;
+}
+
+function renderPartitionExample() {
+  const el = document.getElementById('tool-partition-example');
+  if (!el) return;
+
+  let html = '<h4 style="color:var(--accent);font-size:14px;margin:0 0 12px">LLM 返回：[Read(file1), Read(file2), Grep(pattern), Write(file3), Bash(git status)]</h4>';
+
+  // Show input
+  html += '<div style="display:flex;gap:4px;margin-bottom:16px;flex-wrap:wrap">';
+  partitionExample.input.forEach((t, i) => {
+    html += `<span style="padding:4px 10px;background:var(--bg-tertiary);border-radius:4px;font-size:13px;border:1px solid ${t.safe?'#00ff88':'#ff6b6b'}">${t.name}${t.note?' <span style=color:var(--text-dim)>('+t.note+')</span>':''}</span>`;
+  });
+  html += '</div>';
+
+  // Show partition algorithm
+  html += '<div style="padding:8px 12px;background:var(--bg-card);border-radius:6px;margin-bottom:16px;font-size:13px">';
+  html += '<strong style="color:var(--accent)">partitionToolCalls 算法：</strong>';
+  html += '<div style="color:var(--text-dim);margin-top:4px;font-family:monospace">';
+  html += 'toolUseMessages.reduce((acc, tool) => {<br>';
+  html += '&nbsp;&nbsp;const safe = tool.isConcurrencySafe(parsedInput);<br>';
+  html += '&nbsp;&nbsp;if (safe && acc[last]?.isConcurrencySafe) { acc[last].push(tool); }<br>';
+  html += '&nbsp;&nbsp;else { acc.push({ isConcurrencySafe: safe, blocks: [tool] }); }<br>';
+  html += '}, [])';
+  html += '</div></div>';
+
+  // Show batches
+  partitionExample.batches.forEach((batch, i) => {
+    const arrow = i > 0 ? '<div style="text-align:center;color:var(--text-dim);padding:4px">&#x2193; 等待上一步完成</div>' : '';
+    html += arrow;
+    html += `<div style="padding:12px;background:var(--bg-card);border-radius:6px;border-left:3px solid ${batch.color};margin-bottom:8px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+        <span style="background:${batch.color};color:${batch.color==='#00ff88'?'#000':'#fff'};padding:2px 8px;border-radius:3px;font-size:13px;font-weight:bold">Batch ${batch.idx}</span>
+        <span class="tag ${batch.type==='concurrent'?'tag-serial':'tag-rw'}">${batch.type==='concurrent'?'并行执行':'串行执行'}</span>
+      </div>`;
+    html += '<div style="display:flex;gap:4px;margin-bottom:6px;flex-wrap:wrap">';
+    batch.tools.forEach(t => {
+      html += `<span style="padding:3px 8px;background:var(--bg-tertiary);border-radius:3px;font-size:13px">${t}</span>`;
+    });
+    html += '</div>';
+    html += `<div style="color:var(--text-dim);font-size:13px">${batch.desc}</div></div>`;
+  });
+
+  html += '<div style="margin-top:16px;padding:8px 12px;background:var(--bg-tertiary);border-radius:6px;font-size:13px;color:var(--text-secondary)">';
+  html += '<strong>关键规则：</strong>';
+  html += '<ul style="margin:8px 0 0 16px;color:var(--text-dim)">';
+  html += '<li>连续并发安全工具 → 合并为同一批次（Read+Read+Grep → Batch 0）</li>';
+  html += '<li>非并发安全工具 → 独立批次，必须等待前序批次完成（Write → Batch 1）</li>';
+  html += '<li>并发上限：<code>CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY</code>，默认 <strong>10</strong></li>';
+  html += '<li>Bash 只读命令（ls/cat/grep/git status）→ 并发安全；写操作（rm/mv/npm install）→ 串行</li>';
+  html += '<li><strong>错误级联：</strong>仅 Bash 工具错误会取消同批次其他工具（sibling_abort），其他工具错误互相隔离</li>';
+  html += '</ul></div>';
+
+  el.innerHTML = html;
+}
+
+function renderExecModes() {
+  const el = document.getElementById('tool-exec-modes');
+  if (!el) return;
+  let html = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">';
+  execModes.forEach(m => {
+    html += `<div style="padding:16px;background:var(--bg-card);border-radius:8px;border-left:3px solid ${m.color}">
+      <h4 style="color:${m.color};font-size:14px;margin:0 0 8px">${m.name}</h4>
+      <p style="color:var(--text-dim);font-size:14px;margin:0 0 12px">${m.desc}</p>
+      <div style="font-size:13px;color:var(--text-secondary)">
+        ${m.features.map(f => `<div style="padding:2px 0">&bull; ${f}</div>`).join('')}
+      </div>
+    </div>`;
+  });
+  html += '</div>';
+
+  // Error cascade explanation
+  html += '<div style="margin-top:16px;padding:12px;background:var(--bg-card);border-radius:8px;border:1px solid #ff6b6b">';
+  html += '<h4 style="color:#ff6b6b;font-size:14px;margin:0 0 8px">错误级联策略（StreamingToolExecutor 特有）</h4>';
+  html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">';
+  html += '<div><strong style="color:#ff6b6b">Bash 错误 → 级联取消</strong>';
+  html += '<div style="color:var(--text-dim);font-size:13px;margin-top:4px">';
+  html += '当 Bash 工具执行失败时，siblingAbortController 以 "sibling_error" 理由取消所有正在执行的同批次工具。<br>';
+  html += '被取消的工具收到合成错误：<code>Cancelled: parallel tool call &lt;desc&gt; errored</code>';
+  html += '</div></div>';
+  html += '<div><strong style="color:#2ecc71">非 Bash 错误 → 隔离</strong>';
+  html += '<div style="color:var(--text-dim);font-size:13px;margin-top:4px">';
+  html += 'Read/Grep/WebFetch 等工具失败时，仅产生自己的 error tool_result，不影响同批次其他工具。<br>';
+  html += 'Batch Mode (runTools) 中所有工具错误都是隔离的，无级联。';
+  html += '</div></div>';
+  html += '</div></div>';
+
+  el.innerHTML = html;
+}
+
+// ==================== INIT TAB ====================
+function renderInitTab() {
+  renderInitStats();
+  renderInitTimeline();
+  renderInitPhaseDetail();
+  renderInitFiles();
+  renderInitParallel();
+  renderInitFastPath();
+}
+
+function renderInitStats() {
+  const el = document.getElementById('init-stats');
+  if (!el) return;
+  el.innerHTML = initStats.map(s => `<div class="stat-card"><div class="stat-value">${s.value}</div><div class="stat-label">${s.label}</div></div>`).join('');
+}
+
+function renderInitTimeline() {
+  const el = document.getElementById('init-timeline');
+  if (!el) return;
+  el.innerHTML = '<div class="timeline">' + initPhases.map((p, i) => {
+    const arrow = i < initPhases.length - 1 ? '<span class="timeline-arrow">↓</span>' : '';
+    return `<div class="timeline-step" onclick="showInitPhase(${i})"><div class="timeline-dot" style="background:${p.color}"></div><div class="timeline-label"><span style="color:${p.color}">${p.phase}</span> ${p.name}</div></div>${arrow}`;
+  }).join('') + '</div>';
+}
+
+function showInitPhase(idx) {
+  document.querySelectorAll('#init-timeline .timeline-step').forEach((e, j) => {
+    e.classList.toggle('active', j === idx);
+  });
+  const p = initPhases[idx];
+  const container = document.getElementById('init-phase-detail');
+  container.innerHTML = `
+    <div class="card" style="border-left:3px solid ${p.color}">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
+        <span style="background:${p.color};color:#000;padding:3px 12px;border-radius:4px;font-size:14px;font-weight:bold">${p.phase}</span>
+        <strong style="color:${p.color};font-size:16px">${p.name}</strong>
+        <span class="tag tag-ro">${p.badge}</span>
+        <span class="text-dim text-sm" style="margin-left:auto">⏱ ${p.timing}</span>
+      </div>
+      <div class="text-dim text-sm mb-8"><code>${p.file}</code></div>
+      ${p.detail}
+    </div>`;
+}
+
+function renderInitPhaseDetail() {
+  showInitPhase(0);
+}
+
+function renderInitFiles() {
+  const el = document.getElementById('init-files');
+  if (!el) return;
+  let html = '<table><thead><tr><th>文件</th><th>角色</th><th>描述</th></tr></thead><tbody>';
+  initKeyFiles.forEach(f => {
+    html += `<tr><td><code>${f.file}</code></td><td><span class="tag tag-ro">${f.role}</span></td><td class="text-dim">${f.desc}</td></tr>`;
+  });
+  html += '</tbody></table>';
+  el.innerHTML = html;
+}
+
+function renderInitParallel() {
+  const el = document.getElementById('init-parallel');
+  if (!el) return;
+  const phases = [
+    { phase:'Phase 1', items:['MDM 设置读取','Keychain OAuth 预取','API Key 预取','~200 模块加载'], type:'并行' },
+    { phase:'Phase 4', items:['setup()','getCommands()','getAgentDefinitionsWithOverrides()'], type:'并行' },
+    { phase:'Phase 3 preAction', items:['loadRemoteManagedSettings()','loadPolicyLimits()'], type:'后台不阻塞' },
+    { phase:'Phase 5', items:['initSessionMemory()','initContextCollapse()','lockCurrentVersion()','getCommands()','loadPluginHooks()'], type:'后台预取' },
+    { phase:'Phase 8', items:['配额预取','bootstrap 数据','passes','fast mode','initUser','system context','tips','model capabilities'], type:'延迟预取' },
+    { phase:'Phase 7', items:['Onboarding → TrustDialog → CLAUDE.md 审批 → API Key 审批'], type:'串行（用户交互）' }
+  ];
+  let html = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">';
+  phases.forEach(p => {
+    const color = p.type === '串行（用户交互）' ? '#ff6b6b' : p.type === '后台不阻塞' ? '#ffd93d' : '#00ff88';
+    html += `<div style="padding:12px;background:var(--bg-card);border-radius:8px;border-left:3px solid ${color}">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <strong style="color:${color}">${p.phase}</strong>
+        <span class="tag ${color==='#ff6b6b'?'tag-rw':color==='#ffd93d'?'tag-parallel':'tag-serial'}">${p.type}</span>
+      </div>
+      ${p.items.map(x => `<div style="color:var(--text-dim);font-size:13px;padding:2px 0">&bull; ${x}</div>`).join('')}
+    </div>`;
+  });
+  html += '</div>';
+  el.innerHTML = html;
+}
+
+function renderInitFastPath() {
+  const el = document.getElementById('init-fastpath');
+  if (!el) return;
+  let html = '<table><thead><tr><th>Flag</th><th>模块加载</th><th>描述</th></tr></thead><tbody>';
+  initFastPaths.forEach(f => {
+    const modColor = typeof f.modules === 'number' && f.modules === 0 ? '#00ff88' : typeof f.modules === 'number' && f.modules < 50 ? '#ffd93d' : '#ff6b6b';
+    html += `<tr><td><code>${f.flag}</code></td><td style="color:${modColor};font-weight:bold">${f.modules}</td><td class="text-dim">${f.desc}</td></tr>`;
+  });
+  html += '</tbody></table>';
+  html += '<p class="text-dim text-sm mt-8">cli.tsx 使用 dispatch-through-dynamic-import 模式：对于 --version 等快速路径，直接返回而不加载任何模块，实现亚秒级响应。</p>';
+  el.innerHTML = html;
+}
+
 // ==================== INIT ====================
 renderArchitecture();
 renderLoop();
@@ -4710,6 +5367,8 @@ renderCompressionTab();
 renderSandbox();
 renderContextTab();
 renderMemoryTab();
+renderInitTab();
+renderToolExecutionSections();
 
 </script>
 </body>
