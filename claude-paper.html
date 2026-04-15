@@ -270,7 +270,7 @@ select {
       </select>
     </div>
     <div class="card" style="overflow-x:auto"><table>
-      <thead><tr><th>工具</th><th>类别</th><th>访问</th><th>并发</th><th>权限</th></tr></thead>
+      <thead><tr><th>工具</th><th>类别</th><th>访问</th><th>并发</th><th>权限</th><th>沙箱</th></tr></thead>
       <tbody id="tool-registry"></tbody>
     </table></div>
     <h3>权限检查流水线</h3>
@@ -622,31 +622,32 @@ const terminalConditions = [
 ];
 
 const tools = [
-  { name:'Read', cat:'file', access:'ro', concurrency:'parallel', perm:'auto' },
-  { name:'Write', cat:'file', access:'rw', concurrency:'serial', perm:'confirm' },
-  { name:'Edit', cat:'file', access:'rw', concurrency:'serial', perm:'confirm' },
-  { name:'NotebookEdit', cat:'file', access:'rw', concurrency:'serial', perm:'confirm' },
-  { name:'Grep', cat:'search', access:'ro', concurrency:'parallel', perm:'conditional' },
-  { name:'Glob', cat:'search', access:'ro', concurrency:'parallel', perm:'conditional' },
-  { name:'ToolSearch', cat:'search', access:'ro', concurrency:'parallel', perm:'auto' },
-  { name:'Bash', cat:'exec', access:'rw', concurrency:'serial*', perm:'confirm*' },
-  { name:'Agent', cat:'agent', access:'rw', concurrency:'parallel', perm:'confirm' },
-  { name:'TaskCreate', cat:'agent', access:'rw', concurrency:'parallel', perm:'auto' },
-  { name:'TaskGet', cat:'agent', access:'ro', concurrency:'parallel', perm:'auto' },
-  { name:'TaskList', cat:'agent', access:'ro', concurrency:'parallel', perm:'auto' },
-  { name:'TaskUpdate', cat:'agent', access:'rw', concurrency:'parallel', perm:'auto' },
-  { name:'TaskOutput', cat:'agent', access:'ro', concurrency:'parallel', perm:'auto' },
-  { name:'TaskStop', cat:'agent', access:'rw', concurrency:'parallel', perm:'auto' },
-  { name:'CronCreate', cat:'agent', access:'rw', concurrency:'parallel', perm:'confirm' },
-  { name:'CronList', cat:'agent', access:'ro', concurrency:'parallel', perm:'auto' },
-  { name:'CronDelete', cat:'agent', access:'rw', concurrency:'parallel', perm:'auto' },
-  { name:'WebFetch', cat:'network', access:'ro', concurrency:'parallel', perm:'confirm' },
-  { name:'WebSearch', cat:'network', access:'ro', concurrency:'serial', perm:'confirm' },
-  { name:'AskUserQuestion', cat:'agent', access:'ro', concurrency:'serial', perm:'auto' },
-  { name:'EnterWorktree', cat:'agent', access:'rw', concurrency:'serial', perm:'confirm' },
-  { name:'EnterPlanMode', cat:'agent', access:'ro', concurrency:'serial', perm:'auto' },
-  { name:'Skill', cat:'agent', access:'ro', concurrency:'serial', perm:'auto' },
-  { name:'MCP工具', cat:'mcp', access:'varies', concurrency:'varies', perm:'confirm' }
+  { name:'Read', cat:'file', access:'ro', concurrency:'parallel', perm:'auto', sandbox:false },
+  { name:'Write', cat:'file', access:'rw', concurrency:'serial', perm:'confirm', sandbox:false },
+  { name:'Edit', cat:'file', access:'rw', concurrency:'serial', perm:'confirm', sandbox:false },
+  { name:'NotebookEdit', cat:'file', access:'rw', concurrency:'serial', perm:'confirm', sandbox:false },
+  { name:'Grep', cat:'search', access:'ro', concurrency:'parallel', perm:'conditional', sandbox:false },
+  { name:'Glob', cat:'search', access:'ro', concurrency:'parallel', perm:'conditional', sandbox:false },
+  { name:'ToolSearch', cat:'search', access:'ro', concurrency:'parallel', perm:'auto', sandbox:false },
+  { name:'Bash', cat:'exec', access:'rw', concurrency:'serial*', perm:'confirm*', sandbox:true },
+  { name:'PowerShell', cat:'exec', access:'rw', concurrency:'serial', perm:'confirm*', sandbox:true },
+  { name:'Agent', cat:'agent', access:'rw', concurrency:'parallel', perm:'confirm', sandbox:false },
+  { name:'TaskCreate', cat:'agent', access:'rw', concurrency:'parallel', perm:'auto', sandbox:false },
+  { name:'TaskGet', cat:'agent', access:'ro', concurrency:'parallel', perm:'auto', sandbox:false },
+  { name:'TaskList', cat:'agent', access:'ro', concurrency:'parallel', perm:'auto', sandbox:false },
+  { name:'TaskUpdate', cat:'agent', access:'rw', concurrency:'parallel', perm:'auto', sandbox:false },
+  { name:'TaskOutput', cat:'agent', access:'ro', concurrency:'parallel', perm:'auto', sandbox:false },
+  { name:'TaskStop', cat:'agent', access:'rw', concurrency:'parallel', perm:'auto', sandbox:false },
+  { name:'CronCreate', cat:'agent', access:'rw', concurrency:'parallel', perm:'confirm', sandbox:false },
+  { name:'CronList', cat:'agent', access:'ro', concurrency:'parallel', perm:'auto', sandbox:false },
+  { name:'CronDelete', cat:'agent', access:'rw', concurrency:'parallel', perm:'auto', sandbox:false },
+  { name:'WebFetch', cat:'network', access:'ro', concurrency:'parallel', perm:'confirm', sandbox:false },
+  { name:'WebSearch', cat:'network', access:'ro', concurrency:'serial', perm:'confirm', sandbox:false },
+  { name:'AskUserQuestion', cat:'agent', access:'ro', concurrency:'serial', perm:'auto', sandbox:false },
+  { name:'EnterWorktree', cat:'agent', access:'rw', concurrency:'serial', perm:'confirm', sandbox:false },
+  { name:'EnterPlanMode', cat:'agent', access:'ro', concurrency:'serial', perm:'auto', sandbox:false },
+  { name:'Skill', cat:'agent', access:'ro', concurrency:'serial', perm:'auto', sandbox:false },
+  { name:'MCP工具', cat:'mcp', access:'varies', concurrency:'varies', perm:'confirm', sandbox:false }
 ];
 
 const permPipelineSteps = ['Zod Schema校验','自动允许（只读工具）','投机性分类器','回填缺失权限','Skill权限钩子','插件权限钩子','危险文件检查','安全过滤器','用户确认','PermissionDenied钩子'];
@@ -2845,7 +2846,12 @@ function renderLoopDetailPhases() {
 function renderTools(filter='all') {
   const tb = document.getElementById('tool-registry');
   const list = filter==='all' ? tools : tools.filter(t=>t.cat===filter);
-  tb.innerHTML = list.map(t => `<tr><td><strong>${t.name}</strong></td><td><span class="tag tag-parallel">${t.cat}</span></td><td><span class="tag ${t.access==='ro'?'tag-ro':t.access==='varies'?'tag-auto':'tag-rw'}">${t.access}</span></td><td><span class="tag ${t.concurrency.includes('parallel')?'tag-parallel':t.concurrency==='serial*'?'tag-confirm':'tag-serial'}">${t.concurrency}</span></td><td><span class="tag ${t.perm==='auto'?'tag-ro':t.perm.startsWith('confirm')?'tag-confirm':'tag-parallel'}">${t.perm}</span></td></tr>`).join('');
+  tb.innerHTML = list.map(t => {
+    const sandboxBadge = t.sandbox
+      ? '<span class="tag tag-confirm" title="仅 macOS/Linux/WSL2 可用；原生 Windows 不可用">沙箱</span>'
+      : '<span class="text-dim" style="font-size:12px">—</span>';
+    return `<tr><td><strong>${t.name}</strong></td><td><span class="tag tag-parallel">${t.cat}</span></td><td><span class="tag ${t.access==='ro'?'tag-ro':t.access==='varies'?'tag-auto':'tag-rw'}">${t.access}</span></td><td><span class="tag ${t.concurrency.includes('parallel')?'tag-parallel':t.concurrency==='serial*'?'tag-confirm':'tag-serial'}">${t.concurrency}</span></td><td><span class="tag ${t.perm==='auto'?'tag-ro':t.perm.startsWith('confirm')?'tag-confirm':'tag-parallel'}">${t.perm}</span></td><td style="text-align:center">${sandboxBadge}</td></tr>`;
+  }).join('');
 }
 function filterTools() { renderTools(document.getElementById('tool-filter').value); }
 
