@@ -1347,6 +1347,38 @@ const modeFlows = [
       '冷却中: 回退正常速度模型'
     ]
   },
+  {
+    name:'plan',
+    color:'#7b2ff7',
+    badge:'规划模式',
+    activation:'/plan 或 EnterPlanModeTool',
+    userView:[
+      '输入问题或代码库',
+      '模型分析代码但不写文件',
+      '看到生成的计划文件（markdown）',
+      '审批或编辑计划后退出',
+      '恢复原有权限模式'
+    ],
+    modelView:[
+      '接收用户提示',
+      '系统提示词注入"不要写文件"指令',
+      '探索代码、设计方案',
+      '调用 Write 生成计划文件',
+      '调用 ExitPlanModeV2 展示计划',
+      '等待用户审批'
+    ],
+    toolFlow:[
+      '工具调用 → hasPermissionsToUseTool',
+      'Steps 1a-1g: 按 default 规则决策',
+      '  → 1b ask 规则可阻断写文件工具',
+      '  → 1c 工具子命令检查路径',
+      '  → 1f 内容专属 ask 仍可触发',
+      '系统提示词约束：模型不调用写文件工具',
+      '允许 Read/Grep/Glob/WebSearch 等只读工具',
+      '退出时 ExitPlanModeV2Tool → 恢复 prePlanMode',
+      '电路熔断器：auto gate 关闭则回退 default'
+    ]
+  },
 ];
 
 // ==================== SHIFT+TAB CYCLE DATA ====================
