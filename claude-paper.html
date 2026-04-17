@@ -216,7 +216,7 @@ select {
       <div class="stat-card"><div class="stat-value">26</div><div class="stat-label">钩子事件</div></div>
       <div class="stat-card"><div class="stat-value">12</div><div class="stat-label">数据迁移</div></div>
       <div class="stat-card"><div class="stat-value">6+</div><div class="stat-label">压缩层级</div></div>
-      <div class="stat-card"><div class="stat-value">16</div><div class="stat-label">终止条件</div></div>
+      <div class="stat-card"><div class="stat-value">~10</div><div class="stat-label">终止条件</div></div>
     </div>
     <h3>六层架构</h3>
     <div id="architecture-layers"></div>
@@ -246,10 +246,10 @@ select {
 
     <!-- Pre-Request Pipeline -->
     <h3 class="mt-16">用户输入 → API 请求：Pre-Request 流水线</h3>
-    <p class="text-dim text-sm">用户按下 Enter 到 API 请求发出，共 39 个步骤，分为 6 个阶段。标注每个步骤的 Token 影响和 CPU/I/O 特征。</p>
+    <p class="text-dim text-sm">用户按下 Enter 到 API 请求发出，共 36 个步骤，分为 7 个阶段（P0-P6）。标注每个步骤的 Token 影响和 CPU/I/O 特征。</p>
     <div class="card" id="pre-request-flow"></div>
     <!-- Termination Conditions -->
-    <h3 class="mt-16">16种终止条件</h3>
+    <h3 class="mt-16">终止条件</h3>
     <div class="card"><table>
       <thead><tr><th>#</th><th>条件</th><th>类别</th><th>触发时机</th></tr></thead>
       <tbody id="terminal-conditions"></tbody>
@@ -635,18 +635,18 @@ select {
 const architectureLayers = [
   { name:'TUI层', color:'#00d4ff', badge:'ink/React', items:['终端渲染（ink框架）','React组件（状态栏/输入框/成本显示/进度条）','语法高亮（highlight.js）','语音/声音交互','键盘快捷键与REPL循环'] },
   { name:'命令层', color:'#7b2ff7', badge:'斜杠+CLI', items:['斜杠命令（/help /commit /compact /clear /hooks 等）','CLI子命令（install doctor print-settings）','命令注册与发现','输入路由（对话框 vs 聊天 vs 命令）'] },
-  { name:'协调层', color:'#00ff88', badge:'queryLoop', items:['QueryLoop（ReAct编排核心）','消息准备与上下文组装','API调用调度与响应处理','工具调用路由（并行/串行分区）','上下文压缩触发','Auto模式分类器（投机性并行分类）','16种终止条件评估'] },
+  { name:'协调层', color:'#00ff88', badge:'queryLoop', items:['QueryLoop（ReAct编排核心）','消息准备与上下文组装','API调用调度与响应处理','工具调用路由（并行/串行分区）','上下文压缩触发','Auto模式分类器（投机性并行分类）','~10种终止条件评估（completed/model_error/max_turns/aborted_streaming/aborted_tools/hook_stopped/stop_hook_prevented/blocking_limit/prompt_too_long/image_error）'] },
   { name:'工具层', color:'#ffd93d', badge:'40+工具', items:['文件: Read Write Edit NotebookEdit','搜索: Grep Glob ToolSearch','执行: Bash（流式执行）','网络: WebFetch WebSearch','Agent: Agent（子任务委派）','Task: Create/Get/List/Update/Output/Stop','调度: CronCreate/List/Delete','交互: AskUserQuestion','工作区: EnterWorktree EnterPlanMode','MCP: 外部工具集成'] },
-  { name:'服务层', color:'#ff6b6b', badge:'后台服务', items:['MCP服务器管理','LSP（语言服务协议）','语音STT/TTS流式','成本追踪与估算','限流与重试逻辑','遥测与分析','记忆系统（4种+团队记忆）','插件生命周期管理','设置级联（5层来源）'] },
+  { name:'服务层', color:'#ff6b6b', badge:'后台服务', items:['MCP服务器管理','LSP（语言服务协议）','语音STT/TTS流式','成本追踪与估算','限流与重试逻辑','遥测与分析','记忆系统（6种：Managed/User/Project/Local/AutoMem/TeamMem）','插件生命周期管理','设置级联（5层来源）'] },
   { name:'桥接层', color:'#e74c3c', badge:'传输', items:['V1: 环境变量API认证','V2: SSE + CCRClient（无环境变量）','会话管理（创建/恢复/断线重连）','消息批处理（三层批量）','流式事件处理','上下文压缩API','JWT/OAuth认证'] },
-  { name:'基础设施层', color:'#95a5a6', badge:'系统', items:['文件系统I/O','Git操作','进程生成','网络I/O','本地存储（.claude/）','SQLite（会话记忆）'] }
+  { name:'基础设施层', color:'#95a5a6', badge:'系统', items:['文件系统I/O','Git操作','进程生成','网络I/O','本地存储（.claude/）','JSONL 日志（会话记忆）'] }
 ];
 
 const startupSteps = [
   { name:'cli.tsx 入口', detail:'进程入口点，信号处理（SIGINT/SIGHUP），参数解析，快速路径分派' },
   { name:'遥测初始化', detail:'在信任对话框之前初始化匿名遥测（不在init()内部）' },
   { name:'信任对话框', detail:'项目信任验证，沙箱模式选择' },
-  { name:'Bootstrap init()', detail:'设置级联加载（5层来源），迁移运行器（12次迁移），功能门（Statsig/GrowthBook）' },
+  { name:'Bootstrap init()', detail:'设置级联加载（5层来源），迁移运行器（11次同步+1次异步），功能门（Statsig/GrowthBook）' },
   { name:'插件加载', detail:'发现并加载插件，注册钩子、命令和工具' },
   { name:'服务启动', detail:'MCP服务器、LSP、语音、成本追踪、记忆系统' },
   { name:'上下文组装', detail:'加载CLAUDE.md、.clauderc、git状态、记忆条目到系统上下文' },
@@ -659,7 +659,7 @@ const loopPhases = [
   { name:'2. API调用', desc:'通过Bridge发送至Anthropic API，流式接收响应', details:['Bridge将请求传输到Anthropic API','通过SSE流式接收响应','流事件：text_delta、tool_use、thinking块','三层批量：事件缓冲、text_delta合并、SerialBatchEventUploader','提示词缓存：自动字节级前缀匹配'] },
   { name:'3. 响应解析', desc:'解析响应，提取工具调用和文本', details:['解析结构化API响应','提取tool_use内容块','提取text/thinking块','构建工具调用列表','应用后处理钩子'] },
   { name:'4. 工具执行', desc:'路由并执行工具调用（并行/串行分区）', details:['partitionToolCalls：按并发安全性分组','Auto模式分类器：投机性并行bash分类','权限管道：每个工具10步验证','StreamingToolExecutor处理长时工具（如bash）','并发安全工具：并行执行','串行工具：顺序执行并注入结果','PermissionDenied钩子：通知模型重试'] },
-  { name:'5. 后处理', desc:'处理结果，注入回对话，评估终止条件', details:['收集工具执行结果','将结果作为user消息注入对话','更新内部状态（成本、Token、文件缓存）','评估16种终止条件','如果未终止：返回准备阶段','如果终止：退出循环，返回最终结果'] }
+  { name:'5. 后处理', desc:'处理结果，注入回对话，评估终止条件', details:['收集工具执行结果','将结果作为user消息注入对话','更新内部状态（成本、Token、文件缓存）','评估终止条件（completed/model_error/max_turns/aborted_streaming/hook_stopped 等）','如果未终止：返回准备阶段','如果终止：退出循环，返回最终结果'] }
 ];
 
 const terminalConditions = [
@@ -786,7 +786,7 @@ const initPhases = [
     color:'#e74c3c',
     badge:'后台任务',
     timing:'~50ms',
-    detail:'<p><strong>核心操作：</strong>环境验证 + 工作区 + 后台预取</p><h4 style="color:#e74c3c;margin:8px 0">同步操作：</h4><ul><li>验证 Node.js 版本 >= 18</li><li>设置自定义 session ID</li><li>UDS 消息服务器启动（Mac/Linux，非 bare 模式）</li><li>终端备份恢复（iTerm2, Terminal.app）</li><li><code>setCwd(cwd)</code> — 设置工作目录</li><li><code>captureHooksConfigSnapshot()</code> — 捕获 hooks 配置快照</li><li><code>initializeFileChangedWatcher(cwd)</code> — 初始化文件变更监视器</li><li><strong>Worktree 创建</strong>（如果 --worktree flag）</li></ul><h4 style="color:#e74c3c;margin:8px 0">后台任务（不阻塞）：</h4><ul><li><code>initSessionMemory()</code> — 注册记忆钩子</li><li><code>initContextCollapse()</code> — 初始化上下文折叠</li><li><code>lockCurrentVersion()</code> — 防止版本删除</li></ul><h4 style="color:#e74c3c;margin:8px 0">并行预取：</h4><ul><li><code>getCommands(projectRoot)</code> — 加载命令</li><li><code>loadPluginHooks()</code> + <code>setupPluginHookHotReload()</code></li><li>Attribution 钩子（ant-only）</li><li>Session 文件访问钩子</li><li>Team Memory 监视器</li></ul><h4 style="color:#e74c3c;margin:8px 0">最终：</h4><ul><li><code>initSinks()</code> — 附加错误日志和分析 sink</li><li><code>logEvent(&#39;tengu_started&#39;, {})</code> — 最早的"进程启动"信标</li><li>权限验证 <code>--dangerously-skip-permissions</code></li><li>记录上一会话的 <code>tengu_exit</code> 数据</li></ul>'
+    detail:'<p><strong>核心操作：</strong>环境验证 + 工作区 + 后台预取</p><h4 style="color:#e74c3c;margin:8px 0">同步操作：</h4><ul><li>验证 Node.js 版本 >= 18</li><li>设置自定义 session ID</li><li>UDS 消息服务器启动（Mac/Linux，非 bare 模式）</li><li>终端备份恢复（iTerm2, Terminal.app）</li><li><code>setCwd(cwd)</code> — 设置工作目录</li><li><code>captureHooksConfigSnapshot()</code> — 捕获 hooks 配置快照</li><li><code>initializeFileChangedWatcher(cwd)</code> — 初始化文件变更监视器</li><li><strong>Worktree 创建</strong>（如果 --worktree flag）</li></ul><h4 style="color:#e74c3c;margin:8px 0">后台任务（不阻塞）：</h4><ul><li><code>initSessionMemory()</code> — 注册记忆钩子</li><li><code>initContextCollapse()</code> — 初始化上下文折叠（feature(CONTEXT_COLLAPSE)-gated）</li><li><code>lockCurrentVersion()</code> — 防止版本删除</li></ul><h4 style="color:#e74c3c;margin:8px 0">并行预取：</h4><ul><li><code>getCommands(projectRoot)</code> — 加载命令</li><li><code>loadPluginHooks()</code> + <code>setupPluginHookHotReload()</code></li><li>Attribution 钩子（ant-only）</li><li>Session 文件访问钩子</li><li>Team Memory 监视器</li></ul><h4 style="color:#e74c3c;margin:8px 0">最终：</h4><ul><li><code>initSinks()</code> — 附加错误日志和分析 sink</li><li><code>logEvent(&#39;tengu_started&#39;, {})</code> — 最早的"进程启动"信标</li><li>权限验证 <code>--dangerously-skip-permissions</code></li><li>记录上一会话的 <code>tengu_exit</code> 数据</li></ul>'
   },
   {
     phase:'Phase 6',
@@ -888,13 +888,13 @@ const preRequestPhases = [
       { name:'getMemoryFiles()', desc:'Managed → User → Project → Local → AutoMem → TeamMem 优先级加载，@include 展开（≤5层），条件规则 paths: glob 匹配', cpu:false, io:true },
       { name:'getUserContext()', desc:'返回 { claudeMd, currentDate }，memoized，systemPromptInjection 变更时清除', cpu:false, io:true },
       { name:'getSystemContext()', desc:'git status + git diff --stat + cacheBreaker，memoized', cpu:false, io:true },
-      { name:'fetchSystemPromptParts()', desc:'Promise.all 并行获取：defaultSystemPrompt + userContext + systemContext。customSystemPrompt 设置时跳过', cpu:false, io:true },
+      { name:'fetchSystemPromptParts()', desc:'Promise.all 并行：getSystemPrompt(tools/model/mcp) + getUserContext() + getSystemContext()。customSystemPrompt 设置时跳过 getSystemPrompt/getSystemContext', cpu:false, io:true },
     ]
   },
   {
     phase:'P2',
     name:'queryLoop 入口 + 预取',
-    file:'QueryEngine.ts → query.ts',
+    file:'query.ts',
     color:'#c084fc',
     badge:'CPU + I/O',
     tokens:'0',
@@ -916,7 +916,7 @@ const preRequestPhases = [
       { name:'Tool Result Budget', desc:'applyToolResultBudget() 按消息聚合大小限制，超限结果持久化到磁盘返回预览', cpu:false, io:true },
       { name:'Snip Compact', desc:'snipCompactIfNeeded() feature-gated，上下文过大时从历史中移除消息', cpu:true },
       { name:'Microcompact', desc:'microcompact() 将最近的 tool_use + tool_result 对压缩为摘要形式', cpu:true },
-      { name:'Context Collapse', desc:'contextCollapse.applyCollapsesIfNeeded() feature-gated，折叠冗余/过时的消息区域', cpu:true },
+      { name:'Context Collapse', desc:'contextCollapse.applyCollapsesIfNeeded() feature(COLLAPSE)-gated，仅功能门启用时生效，折叠冗余/过时的消息区域', cpu:true },
     ]
   },
   {
@@ -929,14 +929,15 @@ const preRequestPhases = [
     steps:[
       { name:'shouldAutoCompact()', desc:'检查 token 数是否超过阈值（context window - 13K buffer）', cpu:true },
       { name:'Session Memory 优先', desc:'优先尝试 Session Memory 压缩（<10ms，无 LLM 调用，复用已有摘要）', cpu:true },
-      { name:'Haiku 回退', desc:'失败则调用 Haiku 生成 9 章摘要（5-30s），熔断器 MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3', cpu:false, io:true },
+      { name:'Fork Agent 压缩', desc:'runForkedAgent() 复用主对话缓存前缀（system/tools/messages prefix），cache-hit 率高', cpu:false, fork:true },
+      { name:'流式回退', desc:'Fork 失败时走流式路径 queryModelWithStreaming(mainLoopModel)，使用主循环模型重试', cpu:false, net:true },
       { name:'Token 阻断检查', desc:'计算 token 警告状态，超过模型最大值则返回错误消息，阻止 API 调用', cpu:true },
     ]
   },
   {
     phase:'P5',
     name:'API 请求最终组装',
-    file:'claude.ts / api.ts',
+    file:'claude.ts',
     color:'#00ff88',
     badge:'CPU',
     tokens:'~10K-16K',
@@ -944,7 +945,7 @@ const preRequestPhases = [
       { name:'Model 解析', desc:'处理 Bedrock 推理 profile ARN', cpu:true },
       { name:'Tool Schema 构建', desc:'toolToAPISchema() 为每个工具生成 BetaTool schema，含 strict mode、defer_loading、cache_control', cpu:true },
       { name:'消息规范化', desc:'normalizeMessagesForAPI(): 合并连续 user 消息，过滤非 API 类型，normalizeToolInputForAPI()', cpu:true },
-      { name:'Tool-Search 字段剥离', desc:'stripToolSearchFieldsFromMessages() 移除 caller 和 tool_reference', cpu:true },
+      { name:'Tool-Search 字段剥离', desc:'stripToolSearchFieldsFromMessages() 移除 tool_reference 等 search 注入字段', cpu:true },
       { name:'Tool Result 配对修复', desc:'ensureToolResultPairing() 修复孤立的 tool_use/tool_result 块', cpu:true },
       { name:'Media 上限', desc:'stripExcessMediaItems() 限制 media items ≤ 100', cpu:true },
       { name:'System Prompt 组装', desc:'attribution header + CLI prefix + systemPrompt + advisor + chrome instructions → buildSystemPromptBlocks()', cpu:true },
@@ -992,16 +993,15 @@ const concurrencySafeTools = [
   { name:'ReadMcpResource', file:'ReadMcpResourceTool.ts', desc:'读取 MCP 资源' },
   { name:'ToolSearch', file:'ToolSearchTool.ts', desc:'工具搜索' },
   { name:'SyntheticOutput', file:'SyntheticOutputTool.ts', desc:'合成输出' },
-  { name:'TaskCreate/Get/List/Update/Stop', file:'Task*.ts', desc:'任务管理全套' },
-  { name:'ScheduleCron (CronList)', file:'ScheduleCronTool.ts', desc:'定时任务列表' },
+  { name:'TaskCreate/Get/List/Update/Stop', file:'Task*Tool/*.ts', desc:'任务管理全套' },
+  { name:'CronList', file:'ScheduleCronTool/CronListTool.ts', desc:'定时任务列表' },
   { name:'RemoteTrigger', file:'RemoteTriggerTool.ts', desc:'远程触发' },
-  { name:'MCP 工具 (全部)', file:'mcp/client.ts', desc:'readOnlyHint: true' },
+  { name:'MCP 工具 (全部)', file:'services/mcp/client.ts', desc:'readOnlyHint: true' },
 ];
 
 const conditionalTools = [
   { name:'Bash', condition:'isReadOnly(input)', desc:'仅只读命令（ls, cat, grep, git status, pwd, find, head, tail, wc）' },
   { name:'TaskOutput', condition:'isReadOnly(input)', desc:'仅读取模式' },
-  { name:'McpAuthTool', condition:'isReadOnly', desc:'委托到 readOnly 检查' },
 ];
 
 const serialTools = [
@@ -1009,7 +1009,7 @@ const serialTools = [
   { name:'Edit', desc:'编辑文件内容' },
   { name:'NotebookEdit', desc:'编辑 Jupyter notebook' },
   { name:'Bash (非只读)', desc:'写操作命令（rm, mv, cp, npm install 等）' },
-  { name:'KillShell', desc:'终止后台进程' },
+  { name:'TaskStop（别名 KillShell）', desc:'终止后台任务，KillShell 为已弃用别名' },
   { name:'SendMessageTool', desc:'发送消息到其他进程' },
   { name:'PowerShell', desc:'PowerShell 执行' },
   { name:'Sleep', desc:'延迟执行' },
@@ -1017,7 +1017,7 @@ const serialTools = [
   { name:'ExitWorktree', desc:'退出工作树' },
   { name:'CronCreate/Delete', desc:'创建/删除定时任务' },
   { name:'TeamCreate/TeamDelete', desc:'创建/删除子团队' },
-  { name:'REPL', desc:'交互式执行' },
+  { name:'McpAuthTool', desc:'MCP 认证工具，isConcurrencySafe 恒为 false' },
 ];
 
 const partitionExample = {
@@ -2879,7 +2879,7 @@ function renderLoopFullFlow() {
     // ===== PHASE 9: 后处理 =====
     { label:'P16: 后处理与状态更新', color:'#7b2ff7', type:'cpu', tokens:'0 tokens', substeps:['更新全局状态树: cost, tokens, duration, hookTurns','更新 Beta 头闩锁: afkMode/fastMode/cacheEditing','FileStateCache 更新: 记录读取内容和时间戳','Session Memory: lastSummarizedMessageId 更新'], children:[{idx:20}] },
 
-    { label:'P17: 终止条件评估', color:'#7b2ff7', type:'cpu', tokens:'0 tokens', substeps:['16种终止条件检查','stop_reason: end_turn / max_tokens / tool_use','max_turns_reached, blocking_limit, cost_limit','error, cancel, abort, context_overflow','SDK 终止: stop_request 或空结果数组','→ 未终止: 回到 P0 继续下一轮','→ 终止: handleStopHooks → 退出循环'], children:[{idx:21}] },
+    { label:'P17: 终止条件评估', color:'#7b2ff7', type:'cpu', tokens:'0 tokens', substeps:['~10种终止条件检查','stop_reason: end_turn (completed)','max_turns_reached → { reason: "max_turns" }','model_error → { reason: "model_error" }','aborted_streaming → { reason: "aborted_streaming" }','aborted_tools → { reason: "aborted_tools" }','hook_stopped / stop_hook_prevented','blocking_limit → { reason: "blocking_limit" }','prompt_too_long → { reason: "prompt_too_long" }','image_error → { reason: "image_error" }','→ 未终止: 回到 P0 继续下一轮','→ 终止: handleStopHooks → 退出循环'], children:[{idx:21}] },
 
     // ===== PHASE 10: 后台任务 =====
     { label:'P18: 后台任务（异步）', color:'#c084fc', type:'forked', tokens:'0 tokens', substeps:['Session Memory 提取: sequential() 串行化 Forked Agent','Auto Memory 提取: extractMemories() 后台 Agent','Auto Dream: 夜间蒸馏日志为话题文件','Prompt Suggestion: 推测性建议生成','Skill Improvement: 技能自改进'], children:[] },
@@ -3242,7 +3242,7 @@ function renderLoopDetailPhases() {
       desc:'更新状态、评估终止条件、触发后台任务。',
       steps:[
         { name:'状态更新', desc:'全局状态树: cost/tokens/duration/hookTurns。Beta 头闩锁: afkMode/fastMode/cacheEditing（一旦true永不翻转）。FileStateCache 更新。Session Memory lastSummarizedMessageId', cpu:true },
-        { name:'终止条件评估', desc:'16种终止条件: stop_reason/max_turns/blocking_limit/cost_limit/error/cancel/abort/context_overflow/SDK终止。→ 未终止回到 Phase 1，→ 终止退出循环', cpu:true },
+        { name:'终止条件评估', desc:'终止条件: completed/max_turns/model_error/aborted_streaming/aborted_tools/hook_stopped/stop_hook_prevented/blocking_limit/prompt_too_long/image_error。→ 未终止回到 Phase 1，→ 终止退出循环', cpu:true },
         { name:'后台任务', desc:'Session Memory 提取: sequential() 串行化 Forked Agent（后台，不阻塞主对话）。Auto Memory 提取: extractMemories() 后台 Agent。Auto Dream: 夜间蒸馏。Prompt Suggestion', forked:true },
       ],
     },
@@ -5649,7 +5649,7 @@ function renderPartitionExample() {
   html += '<li>非并发安全工具 → 独立批次，必须等待前序批次完成（Write → Batch 1）</li>';
   html += '<li>并发上限：<code>CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY</code>，默认 <strong>10</strong></li>';
   html += '<li>Bash 只读命令（ls/cat/grep/git status）→ 并发安全；写操作（rm/mv/npm install）→ 串行</li>';
-  html += '<li><strong>错误级联：</strong>仅 Bash 工具错误会取消同批次其他工具（sibling_abort），其他工具错误互相隔离</li>';
+  html += '<li><strong>错误级联：</strong>仅 Bash 工具错误会取消同批次其他工具（sibling_error → abort），因为 Bash 命令常有隐式依赖链（mkdir 失败 → 后续命令无意义）。Read/WebFetch 等工具错误互相隔离</li>';
   html += '</ul></div>';
 
   el.innerHTML = html;
@@ -5755,7 +5755,7 @@ function renderInitParallel() {
     { phase:'Phase 1', items:['MDM 设置读取','Keychain OAuth 预取','API Key 预取','~200 模块加载'], type:'并行' },
     { phase:'Phase 4', items:['setup()','getCommands()','getAgentDefinitionsWithOverrides()'], type:'并行' },
     { phase:'Phase 3 preAction', items:['loadRemoteManagedSettings()','loadPolicyLimits()'], type:'后台不阻塞' },
-    { phase:'Phase 5', items:['initSessionMemory()','initContextCollapse()','lockCurrentVersion()','getCommands()','loadPluginHooks()'], type:'后台预取' },
+    { phase:'Phase 5', items:['initSessionMemory()','initContextCollapse() (feature-gated)','lockCurrentVersion()','getCommands()','loadPluginHooks()'], type:'后台预取' },
     { phase:'Phase 8', items:['配额预取','bootstrap 数据','passes','fast mode','initUser','system context','tips','model capabilities'], type:'延迟预取' },
     { phase:'Phase 7', items:['Onboarding → TrustDialog → CLAUDE.md 审批 → API Key 审批'], type:'串行（用户交互）' }
   ];
