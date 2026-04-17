@@ -573,37 +573,42 @@ select {
   <!-- Tab: Modes -->
   <div id="tab-modes" class="tab-content">
     <h2>模式系统</h2>
-    <p class="text-dim text-sm">Claude Code 通过多层模式系统控制权限、行为、模型和系统提示词。分为权限模式、行为模式、API 模式和启动模式四大类。</p>
+    <p class="text-dim text-sm">Claude Code 的模式系统分为三层：底层权限枚举（控制工具调用权限）→ 独立行为开关（可与任何权限模式叠加）→ 启动配置（会话期间不可变）。</p>
 
     <!-- Mode Overview Stats -->
     <div class="card-grid" id="mode-stats"></div>
 
     <!-- Permission Modes -->
-    <h3 class="mt-16">权限模式（Permission Modes）</h3>
-    <p class="text-dim text-sm">控制工具调用是否需要用户确认。用户可通过 <code>/permission</code> 或设置切换。</p>
+    <h3 class="mt-16">第一层：权限模式枚举（Permission Mode Enum）</h3>
+    <p class="text-dim text-sm">核心概念：<code>ToolPermissionContext.mode</code> 的实际枚举值，定义在 <code>permissions.ts</code>。控制每个工具调用是 allow / ask / deny。其中 <code>plan</code> 是权限模式之一——Plan Mode 功能就是通过设置 <code>mode = 'plan'</code> 实现的，不是两个不同的东西。</p>
     <div class="card" id="perm-modes"></div>
 
     <!-- Internal Permission Modes -->
     <h3 class="mt-16">内部权限模式（Ant 专属）</h3>
     <div class="card" id="internal-perm-modes"></div>
 
-    <!-- Behavior Modes -->
-    <h3 class="mt-16">行为模式（Behavior Modes）</h3>
-    <p class="text-dim text-sm">改变 Claude Code 的交互方式、输出格式和系统提示词。</p>
+    <!-- Plan Mode Deep Dive -->
+    <h3 class="mt-16">Plan Mode 详解（权限模式 plan 的完整功能体现）</h3>
+    <p class="text-dim text-sm"><code>plan</code> 不只是一个权限值——它有完整的进入/执行/退出流程。这就是为什么它在代码中既出现在权限枚举中，又有独立的功能实现。</p>
+    <div class="card" id="plan-mode-deep"></div>
+
+    <!-- Independent Behavior Toggles -->
+    <h3 class="mt-16">第二层：独立行为开关（Independent Toggles）</h3>
+    <p class="text-dim text-sm">这些不是权限模式值，而是独立的功能开关，可与任何权限模式叠加使用。</p>
     <div class="card" id="behavior-modes"></div>
 
     <!-- API Modes -->
-    <h3 class="mt-16">API / 模型模式</h3>
+    <h3 class="mt-16">第三层：API / 模型模式</h3>
     <p class="text-dim text-sm">影响 API 请求头部、模型选择和传输方式。</p>
     <div class="card" id="api-modes"></div>
 
-    <!-- Startup Modes -->
-    <h3 class="mt-16">启动模式（Startup-Only）</h3>
+    <!-- Startup Configs -->
+    <h3 class="mt-16">启动配置（Startup-Only）</h3>
     <p class="text-dim text-sm">仅在启动时通过 CLI flag 或环境变量设置，会话期间不可更改。</p>
     <div class="card" id="startup-modes"></div>
 
     <!-- Mode Activation Matrix -->
-    <h3 class="mt-16">模式激活矩阵</h3>
+    <h3 class="mt-16">模式叠加矩阵</h3>
     <div class="card" id="mode-matrix"></div>
 
     <!-- Permission Mode State Machine -->
@@ -1033,10 +1038,10 @@ const execModes = [
 const modeStats = [
   { value:'5', label:'用户权限模式' },
   { value:'2', label:'内部权限模式' },
-  { value:'6', label:'行为模式' },
+  { value:'4', label:'独立行为开关' },
   { value:'4', label:'API/模型模式' },
-  { value:'5', label:'启动模式' },
-  { value:'22', label:'模式总数' }
+  { value:'5', label:'启动配置' },
+  { value:'20', label:'模式/配置总数' }
 ];
 
 const permModes = [
@@ -1053,12 +1058,10 @@ const internalPermModes = [
 ];
 
 const behaviorModes = [
-  { name:'Plan Mode', activation:'/plan 或 EnterPlanModeTool', desc:'模型进入规划状态，可探索代码但禁止写文件。系统提示词注入规划指令。退出时通过 ExitPlanModeV2Tool 展示计划供用户审批，计划文件可外部编辑。对于 teammates 若 isPlanModeRequired() 则需 team lead 审批', color:'#7b2ff7', toggle:'是', files:'EnterPlanModeTool.ts / ExitPlanModeV2Tool.ts / planModeV2.ts', features:['prePlanMode 暂存恢复','Circuit breaker 防御','Interview Phase (内部)','Plan 文件外部编辑支持'] },
   { name:'Brief Mode', activation:'/brief 切换', desc:'聊天优先模式，仅展示简要响应。BriefTool 提供 chat-only 输出。isBriefEntitled() 需要 KAIROS 或 KAIROS_BRIEF 特性', color:'#00ff88', toggle:'是', files:'BriefTool.ts / commands/brief.ts', features:['userMsgOptIn 标记','defaultView: chat/transcript','proactive 状态'] },
   { name:'Proactive Mode', activation:'feature(PROACTIVE) 构建时', desc:'系统提示词追加 Agent 指令而非替换。影响 buildEffectiveSystemPrompt() 的分支逻辑', color:'#ffd93d', toggle:'否', files:'systemPrompt.ts', features:['构建时 DCE','coordinator/agent 分支'] },
   { name:'Coordinator Mode', activation:'CLAUDE_CODE_COORDINATOR_MODE', desc:'使用 coordinator 系统提示词替代 agent 提示词。影响系统提示词构建', color:'#ff6b6b', toggle:'启动时', files:'systemPrompt.ts', features:['环境变量控制','提示词替换'] },
   { name:'Ablation Baseline', activation:'内部实验配置', desc:'禁用多项功能的基线模式，用于模型评估和实验对照', color:'#e74c3c', toggle:'否', files:'cli.tsx / bootstrap', features:['实验对照','功能禁用'] },
-  { name:'Auto Mode (behavior)', activation:'CLAUDE_CODE_AUTO_MODE', desc:'自动模式行为：AI 分类器驱动权限决策，投机性并行 bash 分类', color:'#c084fc', toggle:'可切换', files:'autoModeState.ts / permissionSetup.ts', features:['yoloClassifier','投机性分类','电路熔断器'] },
 ];
 
 const apiModes = [
@@ -1077,16 +1080,17 @@ const startupModes = [
 ];
 
 const modeMatrix = [
-  { name:'default', perm:true, brief:false, plan:false, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:false },
-  { name:'acceptEdits', perm:true, brief:false, plan:false, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:false },
-  { name:'dontAsk', perm:true, brief:false, plan:false, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:false },
-  { name:'plan', perm:true, brief:false, plan:true, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:false },
-  { name:'bypassPermissions', perm:false, brief:false, plan:false, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:false },
-  { name:'auto', perm:true, brief:false, plan:false, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:true },
-  { name:'brief', perm:'-', brief:true, plan:false, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:false },
-  { name:'fast', perm:'-', brief:false, plan:false, fast:true, afk:false, bare:false, remote:false, sandbox:false, auto:false },
-  { name:'bare', perm:'-', brief:false, plan:false, fast:false, afk:false, bare:true, remote:false, sandbox:false, auto:false },
-  { name:'remote', perm:'-', brief:false, plan:false, fast:false, afk:false, bare:false, remote:true, sandbox:false, auto:false },
+  { name:'default', perm:true, brief:false, fast:false, afk:false, bare:false, remote:false },
+  { name:'acceptEdits', perm:true, brief:false, fast:false, afk:false, bare:false, remote:false },
+  { name:'dontAsk', perm:true, brief:false, fast:false, afk:false, bare:false, remote:false },
+  { name:'plan', perm:true, brief:false, fast:false, afk:false, bare:false, remote:false },
+  { name:'bypassPermissions', perm:false, brief:false, fast:false, afk:false, bare:false, remote:false },
+  { name:'auto', perm:true, brief:false, fast:false, afk:false, bare:false, remote:false },
+  { name:'+ brief', perm:'-', brief:true, fast:false, afk:false, bare:false, remote:false },
+  { name:'+ fast', perm:'-', brief:false, fast:true, afk:false, bare:false, remote:false },
+  { name:'+ afk', perm:'-', brief:false, fast:false, afk:true, bare:false, remote:false },
+  { name:'bare', perm:'-', brief:false, fast:false, afk:false, bare:true, remote:false },
+  { name:'remote', perm:'-', brief:false, fast:false, afk:false, bare:false, remote:true },
 ];
 
 const permStateMachine = {
@@ -5481,6 +5485,7 @@ function renderModesTab() {
   renderModeStats();
   renderPermModes();
   renderInternalPermModes();
+  renderPlanModeDeep();
   renderBehaviorModes();
   renderApiModes();
   renderStartupModes();
@@ -5559,23 +5564,90 @@ function renderInternalPermModes() {
   el.innerHTML = html;
 }
 
+function renderPlanModeDeep() {
+  const el = document.getElementById('plan-mode-deep');
+  if (!el) return;
+  let html = '<div style="padding:10px 14px;background:var(--bg-tertiary);border-radius:6px;margin-bottom:16px;font-size:13px;color:var(--text-secondary)">';
+  html += '<strong>为什么权限模式和行为模式都有 plan？</strong><br>';
+  html += '答案：它们是同一个东西。权限模式 <code>mode = \'plan\'</code> 是底层枚举值，Plan Mode 是它的用户可见功能。';
+  html += '当进入 Plan Mode 时，<code>applyPermissionUpdate()</code> 将 <code>ToolPermissionContext.mode</code> 设为 <code>\'plan\'</code>，同时系统提示词注入规划指令。';
+  html += '这就像 <code>auto</code> 模式——它也是一个权限模式值，同时是一个完整的 AI 分类器功能。';
+  html += '</div>';
+
+  html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">';
+  // Left: permission perspective
+  html += '<div style="padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid #7b2ff7">';
+  html += '<h4 style="color:#7b2ff7;margin:0 0 8px">从权限模式角度看</h4>';
+  html += '<div style="color:var(--text-secondary);font-size:14px">';
+  html += '<code>mode = \'plan\'</code> 在 <code>EXTERNAL_PERMISSION_MODES</code> 数组中定义<br>';
+  html += '进入时暂存 <code>prePlanMode = currentMode</code><br>';
+  html += '退出时恢复 <code>mode = prePlanMode</code><br>';
+  html += '电路熔断器：若 prePlanMode 为 auto 但 gate 关闭，回退 default<br>';
+  html += '工具调用权限：plan 模式下的工具调用按 plan 规则决策';
+  html += '</div></div>';
+
+  // Right: feature perspective
+  html += '<div style="padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid #00d4ff">';
+  html += '<h4 style="color:#00d4ff;margin:0 0 8px">从功能体验角度看</h4>';
+  html += '<div style="color:var(--text-secondary);font-size:14px">';
+  html += '用户 <code>/plan</code> 或模型 <code>EnterPlanModeTool</code> 触发<br>';
+  html += '系统提示词注入规划指令（禁止写文件）<br>';
+  html += '模型探索代码、设计方案<br>';
+  html += '退出时 <code>ExitPlanModeV2Tool</code> 展示计划文件<br>';
+  html += '用户可外部编辑计划文件（/plan open）<br>';
+  html += 'Teammates 需 team lead 审批（plan_approval_request）';
+  html += '</div></div>';
+  html += '</div>';
+
+  // Flow diagram
+  html += '<div style="margin-top:16px;padding:12px;background:var(--bg-card);border-radius:8px">';
+  html += '<h4 style="color:var(--accent);font-size:14px;margin:0 0 12px">完整流程</h4>';
+  html += '<div style="display:flex;flex-direction:column;gap:4px;font-size:14px">';
+  const steps = [
+    { step:'1', name:'进入', desc:'用户 /plan 或 EnterPlanModeTool → applyPermissionUpdate(mode="plan")', color:'#7b2ff7' },
+    { step:'2', name:'暂存', desc:'prePlanMode = currentMode（如 default），strippedDangerousRules 保存', color:'#c084fc' },
+    { step:'3', name:'剥离', desc:'若 prePlanMode = auto，stripDangerousPermissionsForAutoMode() 移除 23 种危险权限', color:'#ffd93d' },
+    { step:'4', name:'规划', desc:'系统提示词注入规划指令，模型探索代码但禁止写文件', color:'#00ff88' },
+    { step:'5', name:'退出', desc:'ExitPlanModeV2Tool → 读取计划文件 → 用户审批（可外部编辑）', color:'#00d4ff' },
+    { step:'6', name:'审批', desc:'isPlanModeRequired() → plan_approval_request → team lead mailbox', color:'#ffd93d' },
+    { step:'7', name:'恢复', desc:'mode = prePlanMode，restoreDangerousPermissions()，电路熔断器检查', color:'#7b2ff7' },
+  ];
+  steps.forEach((s, i) => {
+    html += `<div style="display:flex;align-items:center;gap:12px;padding:6px 10px;background:var(--bg-tertiary);border-radius:4px">
+      <span style="background:${s.color};color:#000;padding:2px 8px;border-radius:3px;font-size:13px;font-weight:bold">${s.step}</span>
+      <strong style="color:${s.color};min-width:40px">${s.name}</strong>
+      <span style="color:var(--text-dim);font-size:13px">${s.desc}</span>
+    </div>`;
+    if (i < steps.length - 1) html += '<div style="text-align:center;color:var(--text-dim);font-size:18px">&#x2193;</div>';
+  });
+  html += '</div></div>';
+  el.innerHTML = html;
+}
+
 function renderBehaviorModes() {
   const el = document.getElementById('behavior-modes');
   if (!el) return;
-  let html = '';
+  let html = '<div style="padding:10px 14px;background:var(--bg-tertiary);border-radius:6px;margin-bottom:16px;font-size:13px;color:var(--text-secondary)">';
+  html += '<strong>为什么权限模式和行为模式分开？</strong><br>';
+  html += '<code>plan</code> 和 <code>auto</code> 既是权限模式枚举值，也是用户可见的功能。权限模式控制 <code>ToolPermissionContext.mode</code> 决定工具调用的 allow/ask/deny。';
+  html += '而 Brief/Proactive/Coordinator/Ablation 不改变 mode 值，它们通过独立机制修改系统提示词、UI 渲染或构建时分支。';
+  html += '因此这些是"独立行为开关"，不是"权限模式"。';
+  html += '</div>';
+  html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">';
   behaviorModes.forEach((m, i) => {
-    html += `<div style="padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid ${m.color};margin-bottom:${i < behaviorModes.length-1 ? '12px' : '0'}">
-      <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+    html += `<div style="padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid ${m.color}">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
         <strong style="color:${m.color};font-size:16px">${m.name}</strong>
-        <span style="color:var(--text-dim);font-size:13px"><code>${m.files}</code></span>
-        <span style="margin-left:auto;color:var(--text-dim);font-size:13px">切换: ${m.toggle}</span>
+        <span style="color:var(--text-dim);font-size:13px">切换: ${m.toggle}</span>
       </div>
       <div style="color:var(--text-secondary);font-size:14px;margin-bottom:8px">${m.desc}</div>
-      <div style="display:flex;flex-wrap:wrap;gap:4px">
+      <div style="color:var(--text-dim);font-size:13px"><code>${m.files}</code></div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">
         ${m.features.map(f => `<span style="padding:2px 8px;background:var(--bg-tertiary);border-radius:3px;font-size:12px;color:var(--text-dim)">${f}</span>`).join('')}
       </div>
     </div>`;
   });
+  html += '</div>';
   el.innerHTML = html;
 }
 
@@ -5618,9 +5690,9 @@ function renderStartupModes() {
 function renderModeMatrix() {
   const el = document.getElementById('mode-matrix');
   if (!el) return;
-  const cols = ['perm','brief','plan','fast','afk','bare','remote','auto'];
-  const colLabels = ['权限提示','Brief','Plan','Fast','AFK','Bare','Remote','Auto'];
-  let html = '<table><thead><tr><th>模式</th>';
+  const cols = ['perm','brief','fast','afk','bare','remote'];
+  const colLabels = ['权限模式','Brief','Fast','AFK','Bare','Remote'];
+  let html = '<table><thead><tr><th>模式/维度</th>';
   colLabels.forEach(l => { html += `<th>${l}</th>`; });
   html += '</tr></thead><tbody>';
   modeMatrix.forEach(m => {
@@ -5634,6 +5706,7 @@ function renderModeMatrix() {
     html += '</tr>';
   });
   html += '</tbody></table>';
+  html += '<p class="text-dim text-sm mt-8">权限模式（default/acceptEdits/dontAsk/plan/bypassPermissions/auto）只能同时激活一个。Brief/Fast/AFK 是独立开关，可与任何权限模式叠加。Bare/Remote 是启动时设定，不可叠加。</p>';
   el.innerHTML = html;
 }
 
