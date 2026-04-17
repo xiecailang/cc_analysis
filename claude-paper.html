@@ -211,12 +211,12 @@ select {
   <div id="tab-architecture" class="tab-content active">
     <h2>架构总览</h2>
     <div class="card-grid">
-      <div class="stat-card"><div class="stat-value">40+</div><div class="stat-label">内置工具</div></div>
-      <div class="stat-card"><div class="stat-value">7</div><div class="stat-label">Agent模式</div></div>
-      <div class="stat-card"><div class="stat-value">26</div><div class="stat-label">钩子事件</div></div>
-      <div class="stat-card"><div class="stat-value">12</div><div class="stat-label">数据迁移</div></div>
-      <div class="stat-card"><div class="stat-value">6+</div><div class="stat-label">压缩层级</div></div>
-      <div class="stat-card"><div class="stat-value">~10</div><div class="stat-label">终止条件</div></div>
+      <div class="stat-card"><div class="stat-value">~20-25</div><div class="stat-label">内置工具（标准构建）</div></div>
+      <div class="stat-card"><div class="stat-value">6</div><div class="stat-label">内置Agent类型</div></div>
+      <div class="stat-card"><div class="stat-value">27</div><div class="stat-label">钩子事件</div></div>
+      <div class="stat-card"><div class="stat-value">11</div><div class="stat-label">数据迁移</div></div>
+      <div class="stat-card"><div class="stat-value">6</div><div class="stat-label">压缩机制（标准构建）</div></div>
+      <div class="stat-card"><div class="stat-value">10</div><div class="stat-label">终止条件</div></div>
     </div>
     <h3>六层架构</h3>
     <div id="architecture-layers"></div>
@@ -308,12 +308,12 @@ select {
     <div class="flex-row mb-8">
       <label style="color:var(--text-dim)">Agent模式：</label>
       <select id="agent-mode" onchange="updateAgentView()">
-        <option value="fresh">Fresh 子Agent</option>
-        <option value="fork">Fork 子Agent</option>
-        <option value="teammate">Teammate</option>
+        <option value="fresh">Fresh 子Agent（零上下文启动）</option>
+        <option value="fork">Fork 子Agent（缓存共享机制）</option>
+        <option value="teammate">Teammate（进程内队友）</option>
         <option value="remote">Remote Agent</option>
         <option value="coordinator">Coordinator 工作节点</option>
-        <option value="worktree">Worktree Agent</option>
+        <option value="worktree">Worktree（文件系统隔离）</option>
       </select>
     </div>
     <div id="agent-detail-panel" class="agent-detail"></div>
@@ -407,7 +407,7 @@ select {
   <!-- Tab 6: Compression -->
   <div id="tab-compression" class="tab-content">
     <h2>上下文压缩机制深度分析</h2>
-    <p class="text-dim text-sm" style="font-size:13px">基于Claude Code源码（512K行TypeScript）逆向分析。压缩不是单一算法，而是4层递进体系，每层解决不同层面的问题。核心原则：尽可能用廉价规则操作延迟昂贵的LLM调用。</p>
+    <p class="text-dim text-sm" style="font-size:13px">基于Claude Code源码逆向分析。压缩不是单一算法，而是多层递进体系，每层解决不同层面的问题。核心原则：尽可能用廉价规则操作延迟昂贵的LLM调用。</p>
 
     <!-- Architecture overview -->
     <h3>4层压缩架构</h3>
@@ -419,7 +419,7 @@ select {
       <select id="comp-layer" onchange="showCompressionLayer()">
         <option value="0">第1层：微压缩（Micro-compact）</option>
         <option value="1">第2层：自动压缩（Auto-Compact）</option>
-        <option value="2">第3层：传统压缩（Full Compact）</option>
+        <option value="2">第3层：完整压缩（Full Compact）</option>
         <option value="3">第4层：Session Memory压缩</option>
       </select>
     </div>
@@ -508,7 +508,7 @@ select {
   <!-- Tab 9: Memory Management -->
   <div id="tab-memory" class="tab-content">
     <h2>记忆管理模块</h2>
-    <p class="text-dim text-sm" style="font-size:13px">Auto Memory、Session Memory、Agent Memory、文件状态缓存、后台记忆提取。</p>
+    <p class="text-dim text-sm" style="font-size:13px">Auto Memory、Session Memory、Agent Memory、文件状态缓存、后台记忆提取。记忆内容类型分 4 种：user（用户偏好/角色）、feedback（工作指导）、project（项目决策/目标）、reference（外部系统指针）。记忆文件来源有 6 个加载位置：Managed → User → Project → Local → AutoMem → TeamMem。</p>
 
     <!-- Memory Systems Overview -->
     <h3>四种记忆系统概览</h3>
@@ -545,7 +545,7 @@ select {
   <!-- Tab: Init Flow -->
   <div id="tab-init" class="tab-content">
     <h2>Claude Code 初始化流程</h2>
-    <p class="text-dim text-sm">从终端输入 <code>claude</code> 到 REPL 渲染完成、等待用户输入，共 12 个阶段。标注每个阶段的关键操作、源文件、和耗时特征。</p>
+    <p class="text-dim text-sm">从终端输入 <code>claude</code> 到 REPL 渲染完成、等待用户输入，共 11 个阶段（Phase 0-10）。标注每个阶段的关键操作、源文件、和耗时特征。</p>
 
     <!-- Summary Stats -->
     <div class="card-grid" id="init-stats"></div>
@@ -636,9 +636,9 @@ const architectureLayers = [
   { name:'TUI层', color:'#00d4ff', badge:'ink/React', items:['终端渲染（ink框架）','React组件（状态栏/输入框/成本显示/进度条）','语法高亮（highlight.js）','语音/声音交互','键盘快捷键与REPL循环'] },
   { name:'命令层', color:'#7b2ff7', badge:'斜杠+CLI', items:['斜杠命令（/help /commit /compact /clear /hooks 等）','CLI子命令（install doctor print-settings）','命令注册与发现','输入路由（对话框 vs 聊天 vs 命令）'] },
   { name:'协调层', color:'#00ff88', badge:'queryLoop', items:['QueryLoop（ReAct编排核心）','消息准备与上下文组装','API调用调度与响应处理','工具调用路由（并行/串行分区）','上下文压缩触发','Auto模式分类器（投机性并行分类）','~10种终止条件评估（completed/model_error/max_turns/aborted_streaming/aborted_tools/hook_stopped/stop_hook_prevented/blocking_limit/prompt_too_long/image_error）'] },
-  { name:'工具层', color:'#ffd93d', badge:'40+工具', items:['文件: Read Write Edit NotebookEdit','搜索: Grep Glob ToolSearch','执行: Bash（流式执行）','网络: WebFetch WebSearch','Agent: Agent（子任务委派）','Task: Create/Get/List/Update/Output/Stop','调度: CronCreate/List/Delete','交互: AskUserQuestion','工作区: EnterWorktree EnterPlanMode','MCP: 外部工具集成'] },
-  { name:'服务层', color:'#ff6b6b', badge:'后台服务', items:['MCP服务器管理','LSP（语言服务协议）','语音STT/TTS流式','成本追踪与估算','限流与重试逻辑','遥测与分析','记忆系统（6种：Managed/User/Project/Local/AutoMem/TeamMem）','插件生命周期管理','设置级联（5层来源）'] },
-  { name:'桥接层', color:'#e74c3c', badge:'传输', items:['V1: 环境变量API认证','V2: SSE + CCRClient（无环境变量）','会话管理（创建/恢复/断线重连）','消息批处理（三层批量）','流式事件处理','上下文压缩API','JWT/OAuth认证'] },
+  { name:'工具层', color:'#ffd93d', badge:'~20-25工具（标准构建）', items:['文件: Read Write Edit NotebookEdit','搜索: Grep Glob ToolSearch','执行: Bash（流式执行）','网络: WebFetch WebSearch','Agent: Agent（子任务委派）','Task: Create/Get/List/Update/Output/Stop','调度: CronCreate/List/Delete','交互: AskUserQuestion','工作区: EnterWorktree EnterPlanMode','MCP: 外部工具集成'] },
+  { name:'服务层', color:'#ff6b6b', badge:'后台服务', items:['MCP服务器管理','LSP（语言服务协议）','语音STT/TTS流式','成本追踪与估算','限流与重试逻辑','遥测与分析','记忆系统（4种类型：user/feedback/project/reference，6个加载位置：Managed/User/Project/Local/AutoMem/TeamMem）','插件生命周期管理','设置级联（5层来源）'] },
+  { name:'桥接层', color:'#e74c3c', badge:'传输', items:['V1: REST + OAuth Bearer Token 轮询（environmentSecret/work/poll）','V2: SSE + CCRClient（useCcrV2，无环境变量依赖）','会话管理（创建/恢复/断线重连）','消息批处理（三层批量）','流式事件处理','JWT/OAuth认证'] },
   { name:'基础设施层', color:'#95a5a6', badge:'系统', items:['文件系统I/O','Git操作','进程生成','网络I/O','本地存储（.claude/）','JSONL 日志（会话记忆）'] }
 ];
 
@@ -674,11 +674,7 @@ const terminalConditions = [
   { c:'abort', cat:'用户', t:'用户通过/clear或新消息中止' },
   { c:'error', cat:'错误', t:'循环中不可恢复错误' },
   { c:'permission_denied（最终）', cat:'权限', t:'用户拒绝所有重试' },
-  { c:'api_error（重试耗尽）', cat:'错误', t:'API失败超过重试上限' },
-  { c:'cost_limit', cat:'限制', t:'超出成本预算' },
-  { c:'context_overflow', cat:'限制', t:'上下文过大即使压缩后' },
-  { c:'sdk_results[]（空/终止）', cat:'SDK', t:'SDK返回终止结果数组' },
-  { c:'sdk_results[]（stop_request）', cat:'SDK', t:'SDK明确要求停止' }
+  { c:'model_error', cat:'错误', t:'API模型错误或重试耗尽' }
 ];
 
 const tools = [
@@ -714,12 +710,12 @@ const permPipelineSteps = ['Zod Schema校验','自动允许（只读工具）','
 
 // ==================== INITIALIZATION FLOW DATA ====================
 const initStats = [
-  { value:'12', label:'初始化阶段' },
+  { value:'11', label:'初始化阶段' },
   { value:'~200', label:'模块加载数' },
   { value:'~70', label:'内置命令' },
   { value:'15+', label:'内置技能' },
   { value:'11', label:'配置迁移' },
-  { value:'40+', label:'内置工具' },
+  { value:'~20-25', label:'内置工具（标准构建）' },
   { value:'6', label:'并行预取' },
   { value:'~2s', label:'典型启动耗时' }
 ];
@@ -1453,7 +1449,7 @@ const agentTypes = [
   { name:'Plan', desc:'软件架构师Agent，设计实现方案', tools:'只读+分析', icon:'&#x1f4cb;', model:'inherit（父模型）' },
   { name:'verification', desc:'对抗性验证Agent，运行实际命令', tools:'除编辑外全部', icon:'&#x2705;', model:'inherit（父模型）' },
   { name:'claude-code-guide', desc:'回答Claude Code功能相关问题', tools:'Bash+Read+WebFetch+WebSearch', icon:'&#x1f4d6;', model:'haiku' },
-  { name:'fork（合成）', desc:'父Agent的精确Fork，缓存共享', tools:'父的精确工具集', icon:'&#x1f500;', model:'inherit（父模型）' }
+  { name:'statusline-setup', desc:'配置用户Claude Code状态栏设置', tools:'Bash+Read+WebFetch+WebSearch', icon:'&#x2699;', model:'inherit（父模型）' }
 ];
 
 // ==================== CACHE TRACE DATA ====================
