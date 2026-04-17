@@ -614,6 +614,20 @@ select {
     <!-- Permission Mode State Machine -->
     <h3 class="mt-16">权限模式状态机</h3>
     <div class="card" id="perm-state-machine"></div>
+
+    <!-- Permission Decision Tree -->
+    <h3 class="mt-16">权限决策树（工具调用 → 决策）</h3>
+    <p class="text-dim text-sm">每次模型调用工具时，都经过以下 10 步决策管线。不同模式在不同阶段产生分歧。</p>
+    <div class="card" id="perm-decision-tree"></div>
+
+    <!-- Mode Flow Visualization -->
+    <h3 class="mt-16">各模式完整流程</h3>
+    <p class="text-dim text-sm">从用户输入 → 模型响应 → 工具执行 → 结果交付，每个模式的差异化路径。点击模式卡片切换。</p>
+    <div id="mode-flows"></div>
+
+    <!-- Shift+Tab Cycle -->
+    <h3 class="mt-16">Shift+Tab 模式切换循环</h3>
+    <div class="card" id="shift-tab-cycle"></div>
   </div>
 </div>
 <script>
@@ -1105,6 +1119,253 @@ const permStateMachine = {
     { from:'*', to:'bypassPermissions', trigger:'--dangerously-skip-permissions', note:'仅启动时' },
     { from:'plan', to:'auto', trigger:'useAutoModeDuringPlan = true', note:'规划期也可用 auto' },
   ]
+};
+
+// ==================== PERMISSION DECISION TREE DATA ====================
+const permDecisionSteps = [
+  { id:'1a', name:'全局 deny 规则', desc:'是否存在针对整个工具的 deny 规则？', outcome:'DENY' },
+  { id:'1b', name:'全局 ask 规则', desc:'是否存在针对整个工具的 ask 规则？', outcome:'ASK' },
+  { id:'1c', name:'工具专属检查', desc:'tool.checkPermissions()：子命令、路径、语义分析', outcome:'DENY / ASK / 继续' },
+  { id:'1d', name:'工具实现拒绝', desc:'工具自身逻辑判断拒绝', outcome:'DENY' },
+  { id:'1e', name:'需要用户交互', desc:'tool.requiresUserInteraction() → 即使 bypass 也阻断', outcome:'ASK' },
+  { id:'1f', name:'内容专属 ask', desc:'Bash(npm publish:*) 等细粒度规则 → 即使 bypass 也阻断', outcome:'ASK' },
+  { id:'1g', name:'安全路径检查', desc:'保护路径（.git/、.claude/、.vscode/）→ 即使 bypass 也阻断', outcome:'ASK' },
+  { id:'2a', name:'bypassPermissions', desc:'mode === "bypassPermissions" → 允许', outcome:'ALLOW' },
+  { id:'2b', name:'always-allow 规则', desc:'匹配的允许规则 → 允许', outcome:'ALLOW' },
+  { id:'3', name:'无规则匹配', desc:'passthrough → 转为 ASK', outcome:'ASK' },
+];
+
+const modeDecisionDiffs = [
+  { mode:'default', steps:'1a→1b→1c→1d→1e→1f→1g→2a(否)→2b(无)→3', result:'ASK（弹窗确认）' },
+  { mode:'acceptEdits', steps:'1a→1b→1c(文件编辑auto-allow)→2a(否)→3', result:'文件编辑ALLOW / 其他ASK' },
+  { mode:'dontAsk', steps:'1a→1b→1c→1d→1e→1f→1g→2a(否)→2b→3→变换', result:'ASK→DENY 变换' },
+  { mode:'bypassPermissions', steps:'1a→1b→1c→1d→1e→1f→1g→2a(是)', result:'ALLOW（免确认）' },
+  { mode:'auto', steps:'1a→1b→1c→...→3→acceptEdits快路径→白名单→AI分类器', result:'ALLOW / DENY / ASK（降级）' },
+  { mode:'plan', steps:'同 default，但系统提示词注入"不要写文件"指令', result:'模型自我约束 + 工具权限检查' },
+];
+
+// ==================== MODE FLOW DATA ====================
+const modeFlows = [
+  {
+    name:'default',
+    color:'#00d4ff',
+    badge:'标准模式',
+    activation:'默认 / /permission default',
+    userView:[
+      '输入提示',
+      '看到权限对话框\n[Allow] [Deny] [Remember]',
+      '选择是否允许',
+      '看到工具输出和最终响应'
+    ],
+    modelView:[
+      '接收用户提示',
+      '推理并决定调用哪个工具',
+      '等待权限确认（tool_result 含 is_error）',
+      '收到工具结果，继续推理',
+      '输出最终响应'
+    ],
+    toolFlow:[
+      '工具调用 → hasPermissionsToUseTool',
+      'Steps 1a-1g: 无匹配规则',
+      'Step 3: passthrough → ASK',
+      'NOT dontAsk → 不变换',
+      'NOT auto → 不调用分类器',
+      '→ 返回 { behavior: "ask" }',
+      '用户看到对话框并确认',
+      '工具执行，返回结果'
+    ]
+  },
+  {
+    name:'acceptEdits',
+    color:'#00ff88',
+    badge:'信任编辑',
+    activation:'Shift+Tab / /permission',
+    userView:[
+      '输入提示',
+      '文件编辑直接执行，无弹窗',
+      '非文件工具仍需确认',
+      '看到工具输出和最终响应'
+    ],
+    modelView:[
+      '接收用户提示',
+      '推理并决定调用工具',
+      '文件编辑：直接执行（auto-allow）',
+      '其他工具：等待权限确认',
+      '收到工具结果，继续推理'
+    ],
+    toolFlow:[
+      '工具调用 → hasPermissionsToUseTool',
+      'Step 1c: FileEdit.checkPermissions()',
+      '  → 工作目录内文件？ → { allow }',
+      '  → 保护路径？ → { ask }',
+      'Bash/其他工具 → Step 3: ASK',
+      '→ 文件编辑立即执行',
+      '→ 其他工具弹窗确认'
+    ]
+  },
+  {
+    name:'dontAsk',
+    color:'#ffd93d',
+    badge:'静默模式',
+    activation:'--permission-mode dontAsk',
+    userView:[
+      '输入提示',
+      '不会看到任何权限对话框',
+      '工具被允许或拒绝（无提示）',
+      '看到成功工具的输出'
+    ],
+    modelView:[
+      '接收用户提示',
+      '推理并决定调用工具',
+      '工具被允许或拒绝',
+      '若被拒绝：收到 deny 消息',
+      '停止并解释给用户'
+    ],
+    toolFlow:[
+      '工具调用 → hasPermissionsToUseTool',
+      'Steps 1a-1g: 正常检查',
+      'Step 3: passthrough → ASK',
+      '→ mode === "dontAsk"',
+      '→ 变换: ASK → DENY',
+      '→ { behavior: "deny", type: "mode" }',
+      '工具被拒绝，模型收到错误消息'
+    ]
+  },
+  {
+    name:'bypassPermissions',
+    color:'#ff6b6b',
+    badge:'跳过权限',
+    activation:'--dangerously-skip-permissions',
+    userView:[
+      '输入提示',
+      '不会看到任何权限对话框',
+      '所有工具自动执行',
+      '看到工具输出和最终响应'
+    ],
+    modelView:[
+      '接收用户提示',
+      '推理并决定调用工具',
+      '工具立即执行（无需等待）',
+      '收到工具结果，继续推理',
+      '输出最终响应'
+    ],
+    toolFlow:[
+      '工具调用 → hasPermissionsToUseTool',
+      'Steps 1a-1g: 仍运行（deny/safety 免疫）',
+      '  → 1a deny 规则仍可阻断',
+      '  → 1e/1f/1g 仍可触发 ASK',
+      'Step 2a: mode === "bypassPermissions"',
+      '→ { behavior: "allow" }',
+      '工具立即执行，无用户确认'
+    ]
+  },
+  {
+    name:'auto',
+    color:'#c084fc',
+    badge:'AI分类',
+    activation:'--permission-mode auto (Ant)',
+    userView:[
+      '输入提示',
+      '大多数工具自动执行',
+      'AI 分类器判断有风险时弹窗',
+      '连续3次拒绝后降级到弹窗'
+    ],
+    modelView:[
+      '接收用户提示',
+      '推理并决定调用工具',
+      '多数工具自动执行（无需等待）',
+      'AI 分类器可能拒绝或询问',
+      '收到工具结果，继续推理'
+    ],
+    toolFlow:[
+      '工具调用 → hasPermissionsToUseTool',
+      'Steps 1a-1g: 正常检查',
+      'Step 3: passthrough → ASK',
+      '→ mode === "auto"',
+      '快路径1: acceptEdits模拟 → ALLOW?',
+      '快路径2: 白名单工具 → ALLOW',
+      '→ 均否: classifyYoloAction()',
+      '  → shouldBlock? → DENY (计数)',
+      '  → 连续3次/总计20次 → 降级 ASK',
+      '  → 否则: ALLOW'
+    ]
+  },
+  {
+    name:'brief',
+    color:'#00ff88',
+    badge:'简要输出',
+    activation:'/brief 切换',
+    userView:[
+      '输入提示',
+      '只能看到 BriefTool 的简要消息',
+      '工具调用、思考过程全部隐藏',
+      '看到精简后的最终响应'
+    ],
+    modelView:[
+      '接收用户提示',
+      '系统提示词追加 Brief 指令',
+      '正常调用工具（用户看不到）',
+      '调用 BriefTool 输出给用户',
+      'BriefTool { message: "Done!" }'
+    ],
+    toolFlow:[
+      'Brief 不是权限模式',
+      '权限检查照常进行',
+      '所有工具正常执行',
+      'BriefTool 结果对 user 可见',
+      '其他工具结果对 user 隐藏',
+      'Messages.tsx 过滤: isBriefOnly 时',
+      '只显示 BriefTool 输出'
+    ]
+  },
+  {
+    name:'fast',
+    color:'#00ff88',
+    badge:'快速模型',
+    activation:'/fast 切换',
+    userView:[
+      '输入提示',
+      '体验与正常模式相同',
+      '但响应速度更快',
+      '速率限制时进入冷却期'
+    ],
+    modelView:[
+      '接收用户提示',
+      '模型切换: opus-4-6[1m]',
+      '推理并调用工具（同正常）',
+      'API 请求附加 fast-mode header',
+      '速率限制时进入 cooldown'
+    ],
+    toolFlow:[
+      'Fast 不是权限模式',
+      '权限检查照常进行',
+      '工具执行不变',
+      'API 请求附加:',
+      '  fastMode: true',
+      '  beta: fast-mode-2026-02-01',
+      '冷却期: rate_limit/overloaded',
+      '冷却中: 回退正常速度模型'
+    ]
+  },
+];
+
+// ==================== SHIFT+TAB CYCLE DATA ====================
+const shiftTabCycles = {
+  nonAnt: {
+    name:'非 Ant 用户',
+    cycle:['default','acceptEdits','plan','bypassPermissions'],
+    desc:'4 步循环，按 Shift+Tab 顺序切换'
+  },
+  ant: {
+    name:'Ant 用户',
+    cycle:['default','bypassPermissions','auto'],
+    desc:'3 步循环，跳过 acceptEdits 和 plan'
+  },
+  dontAsk: {
+    name:'dontAsk（不在循环中）',
+    cycle:[],
+    desc:'仅通过 --permission-mode 或 settings.json 设置，不在 UI 切换中出现'
+  }
 };
 
 const agentModes = {
@@ -5735,6 +5996,154 @@ function renderPermStateMachine() {
   el.innerHTML = html;
 }
 
+// ==================== PERMISSION DECISION TREE RENDER ====================
+function renderPermDecisionTree() {
+  const el = document.getElementById('perm-decision-tree');
+  if (!el) return;
+  let html = '';
+  permDecisionSteps.forEach((s, i) => {
+    const isDeny = s.outcome.startsWith('DENY');
+    const isAsk = s.outcome.startsWith('ASK');
+    const isAllow = s.outcome === 'ALLOW';
+    const borderC = isDeny ? '#e74c3c' : isAsk ? '#ffd93d' : isAllow ? '#00ff88' : '#2a2a5a';
+    html += `<div style="display:flex;align-items:center;gap:12px;padding:10px 14px;background:var(--bg-tertiary);border-radius:6px;border-left:3px solid ${borderC}">
+      <span style="background:${borderC};color:#000;padding:2px 8px;border-radius:3px;font-size:12px;font-weight:bold;min-width:32px;text-align:center">${s.id}</span>
+      <strong style="min-width:100px;font-size:14px">${s.name}</strong>
+      <span style="color:var(--text-secondary);font-size:13px;flex:1">${s.desc}</span>
+      <span style="padding:2px 8px;border-radius:3px;font-size:12px;font-weight:bold;background:${borderC};color:#000">${s.outcome}</span>
+    </div>`;
+    if (i < permDecisionSteps.length - 1) {
+      html += '<div style="text-align:center;color:var(--text-dim);font-size:18px;padding:2px 0">&#x2193;</div>';
+    }
+  });
+  // Mode-specific divergence annotations
+  html += '<div style="margin-top:16px;padding:12px;background:var(--bg-card);border-radius:8px">';
+  html += '<h4 style="color:var(--accent);font-size:14px;margin:0 0 12px">各模式分歧点</h4>';
+  html += '<table><thead><tr><th>模式</th><th>决策路径</th><th>最终结果</th></tr></thead><tbody>';
+  modeDecisionDiffs.forEach(d => {
+    html += `<tr><td><strong style="color:var(--accent)">${d.mode}</strong></td><td style="font-size:13px;font-family:monospace;color:var(--text-dim)">${d.steps}</td><td style="font-size:13px;color:var(--text-secondary)">${d.result}</td></tr>`;
+  });
+  html += '</tbody></table></div>';
+  el.innerHTML = html;
+}
+
+// ==================== MODE FLOW RENDER ====================
+let activeModeFlow = 0;
+
+function renderModeFlows() {
+  const el = document.getElementById('mode-flows');
+  if (!el) return;
+  // Mode selector tabs
+  let html = '<div style="display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap">';
+  modeFlows.forEach((mf, i) => {
+    const active = i === activeModeFlow;
+    html += `<button class="action-btn ${active ? 'primary' : ''}" onclick="selectModeFlow(${i})" style="border-color:${mf.color};${active ? 'background:'+mf.color+';color:#000' : ''}">${mf.name} <span style="font-size:12px">${mf.badge}</span></button>`;
+  });
+  html += '</div>';
+
+  // Active mode detail
+  const mf = modeFlows[activeModeFlow];
+  html += `<div style="padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid ${mf.color};margin-bottom:16px">`;
+  html += `<h3 style="color:${mf.color};margin:0 0 4px">${mf.name} <span class="tag tag-ro">${mf.badge}</span></h3>`;
+  html += `<div class="text-dim text-sm">激活方式: ${mf.activation}</div>`;
+  html += '</div>';
+
+  // Three-column layout: User View / Model View / Tool Flow
+  html += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">';
+
+  // User View
+  html += '<div style="padding:14px;background:var(--bg-card);border-radius:8px;border:1px solid var(--border)">';
+  html += '<h4 style="color:#00d4ff;margin:0 0 12px">&#x1f464; 用户视角</h4>';
+  mf.userView.forEach((v, i) => {
+    html += `<div style="display:flex;align-items:flex-start;gap:8px;padding:6px 0">
+      <span style="background:rgba(0,212,255,0.15);color:#00d4ff;padding:2px 6px;border-radius:3px;font-size:12px;font-weight:bold;min-width:20px;text-align:center">${i+1}</span>
+      <span style="color:var(--text-secondary);font-size:13px;white-space:pre-line">${v}</span>
+    </div>`;
+    if (i < mf.userView.length - 1) html += '<div style="text-align:center;color:var(--text-dim);font-size:16px">&#x2193;</div>';
+  });
+  html += '</div>';
+
+  // Model View
+  html += '<div style="padding:14px;background:var(--bg-card);border-radius:8px;border:1px solid var(--border)">';
+  html += '<h4 style="color:#c084fc;margin:0 0 12px">&#x1f9e0; 模型视角</h4>';
+  mf.modelView.forEach((v, i) => {
+    html += `<div style="display:flex;align-items:flex-start;gap:8px;padding:6px 0">
+      <span style="background:rgba(192,132,252,0.15);color:#c084fc;padding:2px 6px;border-radius:3px;font-size:12px;font-weight:bold;min-width:20px;text-align:center">${i+1}</span>
+      <span style="color:var(--text-secondary);font-size:13px;white-space:pre-line">${v}</span>
+    </div>`;
+    if (i < mf.modelView.length - 1) html += '<div style="text-align:center;color:var(--text-dim);font-size:16px">&#x2193;</div>';
+  });
+  html += '</div>';
+
+  // Tool Flow
+  html += '<div style="padding:14px;background:var(--bg-card);border-radius:8px;border:1px solid var(--border)">';
+  html += '<h4 style="color:#ffd93d;margin:0 0 12px">&#x1f527; 工具执行路径</h4>';
+  mf.toolFlow.forEach((v, i) => {
+    const indent = v.startsWith('  ') ? 'padding-left:16px;color:var(--text-dim)' : '';
+    html += `<div style="display:flex;align-items:flex-start;gap:8px;padding:6px 0;${indent}">
+      <span style="background:rgba(255,217,61,0.15);color:#ffd93d;padding:2px 6px;border-radius:3px;font-size:12px;font-weight:bold;min-width:20px;text-align:center">${i+1}</span>
+      <span style="color:var(--text-secondary);font-size:13px;white-space:pre-line">${v.trim()}</span>
+    </div>`;
+    if (i < mf.toolFlow.length - 1) html += '<div style="text-align:center;color:var(--text-dim);font-size:16px">&#x2193;</div>';
+  });
+  html += '</div>';
+
+  html += '</div>';
+  el.innerHTML = html;
+}
+
+function selectModeFlow(index) {
+  activeModeFlow = index;
+  renderModeFlows();
+}
+
+// ==================== SHIFT+TAB CYCLE RENDER ====================
+function renderShiftTabCycle() {
+  const el = document.getElementById('shift-tab-cycle');
+  if (!el) return;
+  let html = '';
+
+  // Non-Ant users cycle
+  html += '<div style="margin-bottom:16px;padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid #00d4ff">';
+  html += '<h4 style="color:#00d4ff;margin:0 0 12px">&#x1f464; 非 Ant 用户（4 步循环）</h4>';
+  html += '<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:center">';
+  const nonAntCycle = shiftTabCycles.nonAnt.cycle;
+  const nonAntColors = { default:'#00d4ff', acceptEdits:'#00ff88', plan:'#7b2ff7', bypassPermissions:'#ff6b6b' };
+  nonAntCycle.forEach((m, i) => {
+    html += `<span style="padding:6px 16px;border-radius:6px;font-weight:bold;font-size:14px;background:${nonAntColors[m]};color:#000">${m}</span>`;
+    html += `<span style="color:var(--text-dim);font-size:20px">&#x2192;</span>`;
+  });
+  html += `<span style="color:var(--text-dim);font-size:13px">回到 <strong style="color:${nonAntColors[nonAntCycle[0]]}">${nonAntCycle[0]}</strong></span>`;
+  html += '</div></div>';
+
+  // Ant users cycle
+  html += '<div style="margin-bottom:16px;padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid #c084fc">';
+  html += '<h4 style="color:#c084fc;margin:0 0 12px">&#x1f3e2; Ant 用户（3 步循环）</h4>';
+  html += '<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:center">';
+  const antCycle = shiftTabCycles.ant.cycle;
+  const antColors = { default:'#00d4ff', bypassPermissions:'#ff6b6b', auto:'#c084fc' };
+  antCycle.forEach((m, i) => {
+    html += `<span style="padding:6px 16px;border-radius:6px;font-weight:bold;font-size:14px;background:${antColors[m]};color:#000">${m}</span>`;
+    html += `<span style="color:var(--text-dim);font-size:20px">&#x2192;</span>`;
+  });
+  html += `<span style="color:var(--text-dim);font-size:13px">回到 <strong style="color:${antColors[antCycle[0]]}">${antCycle[0]}</strong></span>`;
+  html += '</div></div>';
+
+  // dontAsk note
+  html += '<div style="padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid #ffd93d">';
+  html += '<h4 style="color:#ffd93d;margin:0 0 8px">&#x26a0; dontAsk 不在循环中</h4>';
+  html += '<div style="color:var(--text-secondary);font-size:14px">dontAsk 只能通过 <code>--permission-mode dontAsk</code> CLI 参数或 <code>settings.json</code> 的 <code>defaultMode</code> 设置，在 UI 的 Shift+Tab 切换中不会出现。</div>';
+  html += '</div>';
+
+  // Comparison table
+  html += '<table style="margin-top:16px"><thead><tr><th>用户类型</th><th>循环步骤</th><th>跳过</th><th>备注</th></tr></thead><tbody>';
+  html += '<tr><td><strong style="color:#00d4ff">非 Ant</strong></td><td>default → acceptEdits → plan → bypassPermissions</td><td>—</td><td class="text-dim">完整 4 步循环</td></tr>';
+  html += '<tr><td><strong style="color:#c084fc">Ant</strong></td><td>default → bypassPermissions → auto</td><td>acceptEdits, plan</td><td class="text-dim">Ant 内部用户有 auto 模式，跳过 acceptEdits 和 plan</td></tr>';
+  html += '<tr><td><strong style="color:#ffd93d">dontAsk</strong></td><td colspan="3" style="text-align:center">不参与任何循环</td></tr>';
+  html += '</tbody></table>';
+  el.innerHTML = html;
+}
+
 // ==================== INIT ====================
 renderArchitecture();
 renderLoop();
@@ -5750,6 +6159,9 @@ renderMemoryTab();
 renderInitTab();
 renderToolExecutionSections();
 renderModesTab();
+renderPermDecisionTree();
+renderModeFlows();
+renderShiftTabCycle();
 
 </script>
 </body>
