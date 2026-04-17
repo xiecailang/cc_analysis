@@ -218,7 +218,7 @@ select {
       <div class="stat-card"><div class="stat-value">6</div><div class="stat-label">压缩机制（标准构建）</div></div>
       <div class="stat-card"><div class="stat-value">10</div><div class="stat-label">终止条件</div></div>
     </div>
-    <h3>六层架构</h3>
+    <h3>七层架构</h3>
     <div id="architecture-layers"></div>
     <h3>启动链路</h3>
     <div class="timeline" id="startup-timeline"></div>
@@ -246,7 +246,7 @@ select {
 
     <!-- Pre-Request Pipeline -->
     <h3 class="mt-16">用户输入 → API 请求：Pre-Request 流水线</h3>
-    <p class="text-dim text-sm">用户按下 Enter 到 API 请求发出，共 36 个步骤，分为 7 个阶段（P0-P6）。标注每个步骤的 Token 影响和 CPU/I/O 特征。</p>
+    <p class="text-dim text-sm">用户按下 Enter 到 API 请求发出，经约 14 个关键步骤（非正式阶段编号），分为权限预取、上下文加载、消息裁剪/压缩、API 组装等。标注每个步骤的 Token 影响和 CPU/I/O 特征。</p>
     <div class="card" id="pre-request-flow"></div>
     <!-- Termination Conditions -->
     <h3 class="mt-16">终止条件</h3>
@@ -646,7 +646,7 @@ const startupSteps = [
   { name:'cli.tsx 入口', detail:'进程入口点，信号处理（SIGINT/SIGHUP），参数解析，快速路径分派' },
   { name:'遥测初始化', detail:'在信任对话框之前初始化匿名遥测（不在init()内部）' },
   { name:'信任对话框', detail:'项目信任验证，沙箱模式选择' },
-  { name:'Bootstrap init()', detail:'设置级联加载（5层来源），迁移运行器（11次同步+1次异步），功能门（Statsig/GrowthBook）' },
+  { name:'Bootstrap init()', detail:'设置级联加载（5层来源），迁移运行器（11次同步），功能门（Statsig/GrowthBook）' },
   { name:'插件加载', detail:'发现并加载插件，注册钩子、命令和工具' },
   { name:'服务启动', detail:'MCP服务器、LSP、语音、成本追踪、记忆系统' },
   { name:'上下文组装', detail:'加载CLAUDE.md、.clauderc、git状态、记忆条目到系统上下文' },
@@ -663,18 +663,16 @@ const loopPhases = [
 ];
 
 const terminalConditions = [
-  { c:'stop_reason="end_turn"', cat:'正常', t:'模型正常完成' },
-  { c:'stop_reason="max_tokens"', cat:'限制', t:'达到最大Token限制' },
-  { c:'stop_reason="tool_use"（无更多工具）', cat:'正常', t:'模型完成工具使用' },
-  { c:'max_turns_reached', cat:'限制', t:'超过最大对话轮次' },
+  { c:'completed', cat:'正常', t:'模型正常完成（stop_reason=end_turn 或 tool_use 后无更多工具）' },
+  { c:'max_turns', cat:'限制', t:'超过最大对话轮次' },
   { c:'blocking_limit', cat:'限制', t:'阻塞性工具调用过多' },
+  { c:'prompt_too_long', cat:'限制', t:'上下文过大，压缩后仍超限' },
   { c:'hook_stopped', cat:'钩子', t:'钩子明确停止执行' },
+  { c:'stop_hook_prevented', cat:'钩子', t:'Stop 钩子阻止了继续执行' },
   { c:'image_error', cat:'错误', t:'图像处理致命错误' },
-  { c:'cancel', cat:'用户', t:'用户按Ctrl+C取消' },
-  { c:'abort', cat:'用户', t:'用户通过/clear或新消息中止' },
-  { c:'error', cat:'错误', t:'循环中不可恢复错误' },
-  { c:'permission_denied（最终）', cat:'权限', t:'用户拒绝所有重试' },
-  { c:'model_error', cat:'错误', t:'API模型错误或重试耗尽' }
+  { c:'model_error', cat:'错误', t:'API 模型错误' },
+  { c:'aborted_streaming', cat:'用户', t:'用户中断流式输出' },
+  { c:'aborted_tools', cat:'用户', t:'用户中断工具执行' }
 ];
 
 const tools = [
@@ -911,8 +909,8 @@ const preRequestPhases = [
       { name:'Compact Boundary', desc:'getMessagesAfterCompactBoundary() 剥离上次压缩边界前的历史消息', cpu:true },
       { name:'Tool Result Budget', desc:'applyToolResultBudget() 按消息聚合大小限制，超限结果持久化到磁盘返回预览', cpu:false, io:true },
       { name:'Snip Compact', desc:'snipCompactIfNeeded() feature-gated，上下文过大时从历史中移除消息', cpu:true },
-      { name:'Microcompact', desc:'microcompact() 将最近的 tool_use + tool_result 对压缩为摘要形式', cpu:true },
-      { name:'Context Collapse', desc:'contextCollapse.applyCollapsesIfNeeded() feature(COLLAPSE)-gated，仅功能门启用时生效，折叠冗余/过时的消息区域', cpu:true },
+      { name:'Microcompact', desc:'microcompact() 时间驱动：当距上次响应超阈值时，将旧 tool_result 内容替换为 [Old tool result content cleared] 占位符以释放缓存', cpu:true },
+      { name:'Context Collapse', desc:'contextCollapse.applyCollapsesIfNeeded() feature(CONTEXT_COLLAPSE)-gated，功能门未启用，模块未实现（死代码路径）', cpu:true },
     ]
   },
   {
@@ -1037,7 +1035,7 @@ const toolExecPipeline = [
   { step:3, name:'PreToolUse Hooks', file:'toolExecution.ts', desc:'runPreToolUseHooks()：hookPermissionResult、输入修改、继续阻止', cpu:false, io:true },
   { step:4, name:'权限解析', file:'toolExecution.ts', desc:'resolveHookPermissionDecision() + canUseTool()：规则、分类器、交互提示', cpu:false, io:true },
   { step:5, name:'Bash 语义分析', file:'bashPermissions.ts', desc:'AST 安全解析（tree-sitter），checkSemantics/ checkPathConstraints/ checkSedConstraints', cpu:true },
-  { step:6, name:'投机性分类器', file:'bashPermissions.ts', desc:'startSpeculativeClassifierCheck()：Haiku API 调用判断 bash 命令安全性，后台运行不阻塞', cpu:false, io:true },
+  { step:6, name:'投机性分类器', file:'bashPermissions.ts', desc:'startSpeculativeClassifierCheck()：后台分类器判断 bash 命令安全性（当前构建中为禁用 stub），不阻塞主流程', cpu:false, io:true },
   { step:7, name:'tool.call()', file:'各工具实现', desc:'权限通过后实际执行工具。Bash → exec()，Read → fs.readFile() 等', cpu:false, io:true },
   { step:8, name:'结果处理', file:'toolExecution.ts', desc:'addToolResult()：processToolResultBlock() 处理大小限制，构建 tool_result 内容块', cpu:true },
   { step:9, name:'Context Modifier', file:'toolOrchestration.ts', desc:'工具返回的 contextModifier 函数更新 ToolUseContext。并发批次完成后顺序应用', cpu:true },
@@ -1142,7 +1140,7 @@ const modeDecisionDiffs = [
   { mode:'dontAsk', steps:'1a→1b→1c→1d→1e→1f→1g→2a(否)→2b→3→变换', result:'ASK→DENY 变换' },
   { mode:'bypassPermissions', steps:'1a→1b→1c→1d→1e→1f→1g→2a(是)', result:'ALLOW（免确认）' },
   { mode:'auto', steps:'1a→1b→1c→...→3→acceptEdits快路径→白名单→AI分类器', result:'ALLOW / DENY / ASK（降级）' },
-  { mode:'plan', steps:'同 default，但系统提示词注入"不要写文件"指令', result:'模型自我约束 + 工具权限检查' },
+  { mode:'plan', steps:'同 default，工具调用按 plan 规则决策', result:'模型自我约束 + 工具权限检查' },
 ];
 
 // ==================== MODE FLOW DATA ====================
@@ -1269,7 +1267,7 @@ const modeFlows = [
       '输入提示',
       '大多数工具自动执行',
       'AI 分类器判断有风险时弹窗',
-      '连续3次拒绝后降级到弹窗'
+      'Gate 关闭后降级为 default 模式'
     ],
     modelView:[
       '接收用户提示',
@@ -1287,7 +1285,7 @@ const modeFlows = [
       '快路径2: 白名单工具 → ALLOW',
       '→ 均否: classifyYoloAction()',
       '  → shouldBlock? → DENY (计数)',
-      '  → 连续3次/总计20次 → 降级 ASK',
+      '  → Gate 关闭 → 回退 default 模式',
       '  → 否则: ALLOW'
     ]
   },
@@ -1362,7 +1360,7 @@ const modeFlows = [
     ],
     modelView:[
       '接收用户提示',
-      '系统提示词注入"不要写文件"指令',
+      '系统提示词注入规划指令（禁止写文件）',
       '探索代码、设计方案',
       '调用 Write 生成计划文件',
       '调用 ExitPlanModeV2 展示计划',
@@ -1376,8 +1374,7 @@ const modeFlows = [
       '  → 1f 内容专属 ask 仍可触发',
       '系统提示词约束：模型不调用写文件工具',
       '允许 Read/Grep/Glob/WebSearch 等只读工具',
-      '退出时 ExitPlanModeV2Tool → 恢复 prePlanMode',
-      '电路熔断器：auto gate 关闭则回退 default'
+      '退出时 ExitPlanModeV2Tool → 恢复 prePlanMode'
     ]
   },
 ];
@@ -4231,7 +4228,7 @@ function renderCompErrorRecovery() {
       </defs>
       <text x="350" y="20" text-anchor="middle" fill="var(--accent)" font-size="14" font-weight="bold">API调用失败后的5层恢复</text>
       ${[
-        {y:50,layer:'第1层',name:'上下文折叠排水',desc:'Context Collapse Drain',color:'#00d4ff'},
+        {y:50,layer:'第1层',name:'上下文折叠排水',desc:'Context Collapse Drain（feature-gated，模块未实现，死代码）',color:'#00d4ff'},
         {y:110,layer:'第2层',name:'响应式压缩',desc:'Reactive Compact（使用compact.ts）',color:'#7b2ff7'},
         {y:170,layer:'第3层',name:'最大输出升级',desc:'8K → 64K tokens',color:'#ffd93d'},
         {y:230,layer:'第4层',name:'多轮恢复',desc:'注入"请继续"消息，最多3次',color:'#ff6b6b'},
@@ -5873,7 +5870,7 @@ function renderPlanModeDeep() {
   let html = '<div style="padding:10px 14px;background:var(--bg-tertiary);border-radius:6px;margin-bottom:16px;font-size:13px;color:var(--text-secondary)">';
   html += '<strong>为什么权限模式和行为模式都有 plan？</strong><br>';
   html += '答案：它们是同一个东西。权限模式 <code>mode = \'plan\'</code> 是底层枚举值，Plan Mode 是它的用户可见功能。';
-  html += '当进入 Plan Mode 时，<code>applyPermissionUpdate()</code> 将 <code>ToolPermissionContext.mode</code> 设为 <code>\'plan\'</code>，同时系统提示词注入规划指令。';
+  html += '当进入 Plan Mode 时，<code>applyPermissionUpdate()</code> 将 <code>ToolPermissionContext.mode</code> 设为 <code>\'plan\'</code>，同时 EnterPlanModeTool 返回规划指令。';
   html += '这就像 <code>auto</code> 模式——它也是一个权限模式值，同时是一个完整的 AI 分类器功能。';
   html += '</div>';
 
@@ -5885,7 +5882,6 @@ function renderPlanModeDeep() {
   html += '<code>mode = \'plan\'</code> 在 <code>EXTERNAL_PERMISSION_MODES</code> 数组中定义<br>';
   html += '进入时暂存 <code>prePlanMode = currentMode</code><br>';
   html += '退出时恢复 <code>mode = prePlanMode</code><br>';
-  html += '电路熔断器：若 prePlanMode 为 auto 但 gate 关闭，回退 default<br>';
   html += '工具调用权限：plan 模式下的工具调用按 plan 规则决策';
   html += '</div></div>';
 
@@ -5894,7 +5890,7 @@ function renderPlanModeDeep() {
   html += '<h4 style="color:#00d4ff;margin:0 0 8px">从功能体验角度看</h4>';
   html += '<div style="color:var(--text-secondary);font-size:14px">';
   html += '用户 <code>/plan</code> 或模型 <code>EnterPlanModeTool</code> 触发<br>';
-  html += '系统提示词注入规划指令（禁止写文件）<br>';
+  html += 'EnterPlanModeTool 返回工具结果注入规划指令（禁止写文件）<br>';
   html += '模型探索代码、设计方案<br>';
   html += '退出时 <code>ExitPlanModeV2Tool</code> 展示计划文件<br>';
   html += '用户可外部编辑计划文件（/plan open）<br>';
@@ -5910,10 +5906,10 @@ function renderPlanModeDeep() {
     { step:'1', name:'进入', desc:'用户 /plan 或 EnterPlanModeTool → applyPermissionUpdate(mode="plan")', color:'#7b2ff7' },
     { step:'2', name:'暂存', desc:'prePlanMode = currentMode（如 default），strippedDangerousRules 保存', color:'#c084fc' },
     { step:'3', name:'剥离', desc:'若 prePlanMode = auto，stripDangerousPermissionsForAutoMode() 移除 23 种危险权限', color:'#ffd93d' },
-    { step:'4', name:'规划', desc:'系统提示词注入规划指令，模型探索代码但禁止写文件', color:'#00ff88' },
+    { step:'4', name:'规划', desc:'EnterPlanModeTool 返回规划指令，模型探索代码但禁止写文件', color:'#00ff88' },
     { step:'5', name:'退出', desc:'ExitPlanModeV2Tool → 读取计划文件 → 用户审批（可外部编辑）', color:'#00d4ff' },
     { step:'6', name:'审批', desc:'isPlanModeRequired() → plan_approval_request → team lead mailbox', color:'#ffd93d' },
-    { step:'7', name:'恢复', desc:'mode = prePlanMode，restoreDangerousPermissions()，电路熔断器检查', color:'#7b2ff7' },
+    { step:'7', name:'恢复', desc:'mode = prePlanMode，restoreDangerousPermissions()', color:'#7b2ff7' },
   ];
   steps.forEach((s, i) => {
     html += `<div style="display:flex;align-items:center;gap:12px;padding:6px 10px;background:var(--bg-tertiary);border-radius:4px">
@@ -6028,11 +6024,11 @@ function renderPermStateMachine() {
   html += '<strong>进入：</strong>用户 <code>/plan</code> 或模型调用 <code>EnterPlanModeTool</code><br>';
   html += '<strong>暂存：</strong>当前权限模式保存为 <code>prePlanMode</code>（如 default）<br>';
   html += '<strong>剥离：</strong>若 prePlanMode 为 auto，剥离危险权限（python/node/npm 等）<br>';
-  html += '<strong>执行：</strong>系统提示词注入规划指令，模型探索代码但禁止写文件<br>';
+  html += '<strong>执行：</strong>EnterPlanModeTool 返回规划指令，模型探索代码但禁止写文件<br>';
   html += '<strong>退出：</strong>模型调用 <code>ExitPlanModeV2Tool</code>，展示计划文件供用户审批<br>';
   html += '<strong>编辑：</strong>用户可通过外部编辑器修改计划文件（/plan open）<br>';
   html += '<strong>审批：</strong>对 teammates 若 <code>isPlanModeRequired()</code>，发送 <code>plan_approval_request</code> 给 team lead<br>';
-  html += '<strong>恢复：</strong>恢复 <code>prePlanMode</code>，电路熔断器检查（auto gate 关闭则回退 default）<br>';
+  html += '<strong>恢复：</strong>恢复 <code>prePlanMode</code>，restoreDangerousPermissions()<br>';
   html += '<strong>特性：</strong>Interview Phase（内部）引导结构化访谈；Pewter Ledger 实验控制计划文件结构';
   html += '</div></div>';
   el.innerHTML = html;
