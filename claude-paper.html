@@ -227,7 +227,7 @@ select {
   <!-- Tab 2: Loop -->
   <div id="tab-loop" class="tab-content">
     <h2>完整推理循环（queryLoop）</h2>
-    <p class="text-dim text-sm">从用户输入到最终响应，涵盖上下文组织、记忆管理、压缩、子Agent调度的全链路流程。标注 CPU（应用端）与 GPU（推理端）。模型上下文窗口 200K tokens。</p>
+    <p class="text-dim text-sm">从用户输入到最终响应，涵盖上下文组织、记忆管理、压缩、子Agent调度的全链路流程。标注 CPU（应用端）与 GPU（推理端）。上下文窗口由 <code>getContextWindowForModel()</code> 按模型动态决定（Sonnet/Opus 通常 200K，支持 1M 扩展）。</p>
 
     <!-- Legend -->
     <div style="display:flex;gap:12px;margin-bottom:14px;flex-wrap:wrap">
@@ -986,6 +986,8 @@ const concurrencySafeTools = [
   { name:'Config', file:'ConfigTool.ts', desc:'配置查询' },
   { name:'LSP', file:'LSPTool.ts', desc:'语言服务器协议' },
   { name:'Brief', file:'BriefTool.ts', desc:'简洁模式工具' },
+  { name:'TodoWrite', file:'TodoWriteTool.ts', desc:'更新 TODO 列表，内存状态' },
+  { name:'Skill', file:'SkillTool.ts', desc:'技能搜索/加载' },
   { name:'ListMcpResources', file:'ListMcpResourcesTool.ts', desc:'列出 MCP 资源' },
   { name:'ReadMcpResource', file:'ReadMcpResourceTool.ts', desc:'读取 MCP 资源' },
   { name:'ToolSearch', file:'ToolSearchTool.ts', desc:'工具搜索' },
@@ -1012,7 +1014,10 @@ const serialTools = [
   { name:'PowerShell', desc:'PowerShell 执行' },
   { name:'Sleep', desc:'延迟执行' },
   { name:'EnterWorktree', desc:'创建工作树' },
+  { name:'ExitWorktree', desc:'退出工作树' },
   { name:'CronCreate/Delete', desc:'创建/删除定时任务' },
+  { name:'TeamCreate/TeamDelete', desc:'创建/删除子团队' },
+  { name:'REPL', desc:'交互式执行' },
 ];
 
 const partitionExample = {
@@ -1067,7 +1072,7 @@ const permModes = [
 ];
 
 const internalPermModes = [
-  { name:'auto', color:'#c084fc', badge:'AI分类', activation:'--permission-mode auto 或设置', desc:'AI 分类器（yoloClassifier/Haiku）实时决定工具调用权限。自动剥离危险权限（python/node/npm run/eval/sudo 等）', toggle:'可切换', note:'需 TRANSCRIPT_CLASSIFIER 特性' },
+  { name:'auto', color:'#c084fc', badge:'AI分类', activation:'--permission-mode auto 或设置', desc:'AI 分类器（yoloClassifier）实时决定工具调用权限。分类器模型默认与主循环相同（getMainLoopModel()），可通过 CLAUDE_CODE_AUTO_MODE_MODEL 或 tengu_auto_mode_config 覆盖。两阶段 XML 分类器：Stage 1 快速 yes/no（max_tokens=64），若判定为 block 则升级到 Stage 2 thinking 推理（max_tokens=4096）减少误杀。自动剥离危险权限（python/node/npm run/eval/sudo 等）', toggle:'可切换', note:'需 TRANSCRIPT_CLASSIFIER 特性' },
   { name:'bubble', color:'#e74c3c', badge:'内部测试', activation:'内部配置', desc:'内部测试模式，用于权限系统调试', toggle:'否', note:'Ant 专属' },
 ];
 
@@ -1389,9 +1394,18 @@ const shiftTabCycles = {
     desc:'4 步循环，按 Shift+Tab 顺序切换'
   },
   ant: {
-    name:'Ant 用户',
+    name:'Ant 用户（条件性循环）',
     cycle:['default','bypassPermissions','auto'],
-    desc:'3 步循环，跳过 acceptEdits 和 plan'
+    desc:'default → bypassPermissions（如果可用） → auto（如果 gate 通过） → default。若 bypassPermissions 不可用则跳过；若 auto gate 未通过则直接回 default（循环停滞）',
+    conditional: true,
+    conditions:[
+      { from:'default', to:'bypassPermissions', check:'isBypassPermissionsModeAvailable' },
+      { from:'default', to:'auto', check:'canCycleToAuto()：isAutoModeAvailable && isAutoModeGateEnabled()' },
+      { from:'default', to:'default(停滞)', check:'以上均不满足' },
+      { from:'bypassPermissions', to:'auto', check:'canCycleToAuto()' },
+      { from:'bypassPermissions', to:'default', check:'canCycleToAuto() 为 false' },
+      { from:'auto', to:'default', check:'default 分支' },
+    ]
   },
   dontAsk: {
     name:'dontAsk（不在循环中）',
@@ -3018,7 +3032,7 @@ function renderLoopFullFlow() {
   svg += `</svg>`;
 
   // Cache Hit Rate & Token Trend Dual-Curve Chart
-  // Context window: 200K tokens. Compression triggers at ~187K (effective - 13K reserved)
+  // Context window: 200K tokens（示例：Sonnet/Opus 默认值）。Compression triggers at ~187K (effective - 13K reserved)
   // Each point = one actual LLM API call (P9→P10), aligned with the flow above
   const chartData = [
     { label:'P9→P10\n首次请求', inputTokens:14500, outputTokens:800, cacheRate:0, desc:'无前缀缓存' },
@@ -3108,10 +3122,10 @@ function renderLoopFullFlow() {
   chartSvg += `<rect x="${compX-15}" y="${padT}" width="30" height="${plotH}" fill="rgba(239,68,68,0.08)" rx="3"/>`;
   chartSvg += `<text x="${compX}" y="${padT+20}" text-anchor="middle" fill="rgba(239,68,68,0.8)" font-size="13" font-weight="bold">压缩</text>`;
 
-  // 200K limit line
+  // 200K limit line (example: Sonnet/Opus default, varies by model)
   const limitY = yTokens(200000);
   chartSvg += `<line x1="${padL}" y1="${limitY}" x2="${padL+plotW}" y2="${limitY}" stroke="rgba(239,68,68,0.2)" stroke-width="0.5" stroke-dasharray="4,2"/>`;
-  chartSvg += `<text x="${padL+plotW-4}" y="${limitY-4}" text-anchor="end" fill="rgba(239,68,68,0.5)" font-size="13">200K 上下文窗口上限</text>`;
+  chartSvg += `<text x="${padL+plotW-4}" y="${limitY-4}" text-anchor="end" fill="rgba(239,68,68,0.5)" font-size="13">200K 上下文上限（示例：按模型动态）</text>`;
 
   // Fork zone (idx 13-14)
   const forkX1 = xPos(13), forkX2 = xPos(14);
@@ -6135,9 +6149,9 @@ function renderShiftTabCycle() {
   if (!el) return;
   let html = '';
 
-  // Non-Ant users cycle
+  // Non-Ant users cycle (deterministic)
   html += '<div style="margin-bottom:16px;padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid #00d4ff">';
-  html += '<h4 style="color:#00d4ff;margin:0 0 12px">&#x1f464; 非 Ant 用户（4 步循环）</h4>';
+  html += '<h4 style="color:#00d4ff;margin:0 0 12px">&#x1f464; 非 Ant 用户（4 步固定循环）</h4>';
   html += '<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:center">';
   const nonAntCycle = shiftTabCycles.nonAnt.cycle;
   const nonAntColors = { default:'#00d4ff', acceptEdits:'#00ff88', plan:'#7b2ff7', bypassPermissions:'#ff6b6b' };
@@ -6148,18 +6162,31 @@ function renderShiftTabCycle() {
   html += `<span style="color:var(--text-dim);font-size:13px">回到 <strong style="color:${nonAntColors[nonAntCycle[0]]}">${nonAntCycle[0]}</strong></span>`;
   html += '</div></div>';
 
-  // Ant users cycle
+  // Ant users cycle (conditional)
   html += '<div style="margin-bottom:16px;padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid #c084fc">';
-  html += '<h4 style="color:#c084fc;margin:0 0 12px">&#x1f3e2; Ant 用户（3 步循环）</h4>';
-  html += '<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:center">';
-  const antCycle = shiftTabCycles.ant.cycle;
+  html += '<h4 style="color:#c084fc;margin:0 0 12px">&#x1f3e2; Ant 用户（条件性循环）</h4>';
+
+  // Happy path
+  html += '<div style="color:var(--text-secondary);font-size:13px;margin-bottom:8px"><strong>最佳路径（全部条件满足）：</strong></div>';
+  html += '<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:center;margin-bottom:12px">';
+  const antHappyPath = ['default','bypassPermissions','auto'];
   const antColors = { default:'#00d4ff', bypassPermissions:'#ff6b6b', auto:'#c084fc' };
-  antCycle.forEach((m, i) => {
+  antHappyPath.forEach((m, i) => {
     html += `<span style="padding:6px 16px;border-radius:6px;font-weight:bold;font-size:14px;background:${antColors[m]};color:#000">${m}</span>`;
     html += `<span style="color:var(--text-dim);font-size:20px">&#x2192;</span>`;
   });
-  html += `<span style="color:var(--text-dim);font-size:13px">回到 <strong style="color:${antColors[antCycle[0]]}">${antCycle[0]}</strong></span>`;
-  html += '</div></div>';
+  html += `<span style="color:var(--text-dim);font-size:13px">回到 <strong style="color:${antColors['default']}">default</strong></span>`;
+  html += '</div>';
+
+  // Conditional branching table
+  html += '<table style="font-size:13px"><thead><tr><th>从</th><th>到</th><th>条件</th></tr></thead><tbody>';
+  shiftTabCycles.ant.conditions.forEach(c => {
+    const toColor = antColors[c.to] || '#e74c3c';
+    html += `<tr><td><strong style="color:${antColors[c.from] || '#00d4ff'}">${c.from}</strong></td><td><strong style="color:${toColor}">${c.to}</strong></td><td style="font-size:12px;color:var(--text-dim)">${c.check}</td></tr>`;
+  });
+  html += '</tbody></table>';
+  html += '<div style="color:#ffd93d;font-size:12px;margin-top:8px">&#x26a0; 若 bypassPermissions 不可用且 auto gate 未通过 → 循环停滞在 default，按 Shift+Tab 无效果</div>';
+  html += '</div>';
 
   // dontAsk note
   html += '<div style="padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid #ffd93d">';
@@ -6169,8 +6196,8 @@ function renderShiftTabCycle() {
 
   // Comparison table
   html += '<table style="margin-top:16px"><thead><tr><th>用户类型</th><th>循环步骤</th><th>跳过</th><th>备注</th></tr></thead><tbody>';
-  html += '<tr><td><strong style="color:#00d4ff">非 Ant</strong></td><td>default → acceptEdits → plan → bypassPermissions</td><td>—</td><td class="text-dim">完整 4 步循环</td></tr>';
-  html += '<tr><td><strong style="color:#c084fc">Ant</strong></td><td>default → bypassPermissions → auto</td><td>acceptEdits, plan</td><td class="text-dim">Ant 内部用户有 auto 模式，跳过 acceptEdits 和 plan</td></tr>';
+  html += '<tr><td><strong style="color:#00d4ff">非 Ant</strong></td><td>default → acceptEdits → plan → bypassPermissions</td><td>—</td><td class="text-dim">固定 4 步循环</td></tr>';
+  html += '<tr><td><strong style="color:#c084fc">Ant</strong></td><td>default → bypassPermissions → auto → default</td><td>acceptEdits, plan</td><td class="text-dim">条件性循环：需 isBypassPermissionsModeAvailable && canCycleToAuto()</td></tr>';
   html += '<tr><td><strong style="color:#ffd93d">dontAsk</strong></td><td colspan="3" style="text-align:center">不参与任何循环</td></tr>';
   html += '</tbody></table>';
   el.innerHTML = html;
