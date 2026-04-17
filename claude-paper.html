@@ -204,6 +204,7 @@ select {
   <button class="tab-btn" data-tab="context">&#x1f4d0; 上下文构成</button>
   <button class="tab-btn" data-tab="memory">&#x1f9e0; 记忆管理</button>
   <button class="tab-btn" data-tab="init">&#x1f680; 初始化流程</button>
+  <button class="tab-btn" data-tab="modes">&#x2699; 模式系统</button>
 </div>
 <div id="main">
   <!-- Tab 1: Architecture -->
@@ -568,6 +569,46 @@ select {
     <!-- Fast Path -->
     <h3 class="mt-16">快速路径（Fast Path）</h3>
     <div class="card" id="init-fastpath"></div>
+  </div>
+  <!-- Tab: Modes -->
+  <div id="tab-modes" class="tab-content">
+    <h2>模式系统</h2>
+    <p class="text-dim text-sm">Claude Code 通过多层模式系统控制权限、行为、模型和系统提示词。分为权限模式、行为模式、API 模式和启动模式四大类。</p>
+
+    <!-- Mode Overview Stats -->
+    <div class="card-grid" id="mode-stats"></div>
+
+    <!-- Permission Modes -->
+    <h3 class="mt-16">权限模式（Permission Modes）</h3>
+    <p class="text-dim text-sm">控制工具调用是否需要用户确认。用户可通过 <code>/permission</code> 或设置切换。</p>
+    <div class="card" id="perm-modes"></div>
+
+    <!-- Internal Permission Modes -->
+    <h3 class="mt-16">内部权限模式（Ant 专属）</h3>
+    <div class="card" id="internal-perm-modes"></div>
+
+    <!-- Behavior Modes -->
+    <h3 class="mt-16">行为模式（Behavior Modes）</h3>
+    <p class="text-dim text-sm">改变 Claude Code 的交互方式、输出格式和系统提示词。</p>
+    <div class="card" id="behavior-modes"></div>
+
+    <!-- API Modes -->
+    <h3 class="mt-16">API / 模型模式</h3>
+    <p class="text-dim text-sm">影响 API 请求头部、模型选择和传输方式。</p>
+    <div class="card" id="api-modes"></div>
+
+    <!-- Startup Modes -->
+    <h3 class="mt-16">启动模式（Startup-Only）</h3>
+    <p class="text-dim text-sm">仅在启动时通过 CLI flag 或环境变量设置，会话期间不可更改。</p>
+    <div class="card" id="startup-modes"></div>
+
+    <!-- Mode Activation Matrix -->
+    <h3 class="mt-16">模式激活矩阵</h3>
+    <div class="card" id="mode-matrix"></div>
+
+    <!-- Permission Mode State Machine -->
+    <h3 class="mt-16">权限模式状态机</h3>
+    <div class="card" id="perm-state-machine"></div>
   </div>
 </div>
 <script>
@@ -987,6 +1028,80 @@ const execModes = [
   { name:'Batch Mode (runTools)', desc:'等待 LLM 返回所有 tool_use 后，一次性 partition + 执行。默认路径', color:'#7b2ff7', features:['完整批次分区','Context Modifier 支持','独立错误隔离'] },
   { name:'Streaming Mode (StreamingToolExecutor)', desc:'LLM 流式返回 tool_use 时，逐个添加到队列，满足条件即执行。Feature-gated', color:'#00ff88', features:['增量工具添加','顺序保持结果','Bash 错误级联取消'] },
 ];
+
+// ==================== MODE SYSTEM DATA ====================
+const modeStats = [
+  { value:'5', label:'用户权限模式' },
+  { value:'2', label:'内部权限模式' },
+  { value:'6', label:'行为模式' },
+  { value:'4', label:'API/模型模式' },
+  { value:'5', label:'启动模式' },
+  { value:'22', label:'模式总数' }
+];
+
+const permModes = [
+  { name:'default', color:'#00d4ff', badge:'默认', activation:'默认 / /permission default', desc:'标准模式：所有工具调用需要用户确认', toggle:'可切换' },
+  { name:'acceptEdits', color:'#00ff88', badge:'信任编辑', activation:'/permission acceptEdits', desc:'模型可写入文件（Write/Edit），其他工具仍需确认', toggle:'可切换' },
+  { name:'dontAsk', color:'#ffd93d', badge:'静默', activation:'/permission dontAsk', desc:'不弹出确认对话框，根据规则自动允许或拒绝', toggle:'可切换' },
+  { name:'plan', color:'#7b2ff7', badge:'规划', activation:'/plan 或 EnterPlanMode 工具', desc:'模型只能探索代码和设计，禁止写入文件。退出时恢复之前的权限模式', toggle:'可切换' },
+  { name:'bypassPermissions', color:'#ff6b6b', badge:'跳过权限', activation:'--dangerously-skip-permissions', desc:'完全跳过所有权限确认，工具调用无需确认', toggle:'启动时设定' },
+];
+
+const internalPermModes = [
+  { name:'auto', color:'#c084fc', badge:'AI分类', activation:'--permission-mode auto 或设置', desc:'AI 分类器（yoloClassifier/Haiku）实时决定工具调用权限。自动剥离危险权限（python/node/npm run/eval/sudo 等）', toggle:'可切换', note:'需 TRANSCRIPT_CLASSIFIER 特性' },
+  { name:'bubble', color:'#e74c3c', badge:'内部测试', activation:'内部配置', desc:'内部测试模式，用于权限系统调试', toggle:'否', note:'Ant 专属' },
+];
+
+const behaviorModes = [
+  { name:'Plan Mode', activation:'/plan 或 EnterPlanModeTool', desc:'模型进入规划状态，可探索代码但禁止写文件。系统提示词注入规划指令。退出时通过 ExitPlanModeV2Tool 展示计划供用户审批，计划文件可外部编辑。对于 teammates 若 isPlanModeRequired() 则需 team lead 审批', color:'#7b2ff7', toggle:'是', files:'EnterPlanModeTool.ts / ExitPlanModeV2Tool.ts / planModeV2.ts', features:['prePlanMode 暂存恢复','Circuit breaker 防御','Interview Phase (内部)','Plan 文件外部编辑支持'] },
+  { name:'Brief Mode', activation:'/brief 切换', desc:'聊天优先模式，仅展示简要响应。BriefTool 提供 chat-only 输出。isBriefEntitled() 需要 KAIROS 或 KAIROS_BRIEF 特性', color:'#00ff88', toggle:'是', files:'BriefTool.ts / commands/brief.ts', features:['userMsgOptIn 标记','defaultView: chat/transcript','proactive 状态'] },
+  { name:'Proactive Mode', activation:'feature(PROACTIVE) 构建时', desc:'系统提示词追加 Agent 指令而非替换。影响 buildEffectiveSystemPrompt() 的分支逻辑', color:'#ffd93d', toggle:'否', files:'systemPrompt.ts', features:['构建时 DCE','coordinator/agent 分支'] },
+  { name:'Coordinator Mode', activation:'CLAUDE_CODE_COORDINATOR_MODE', desc:'使用 coordinator 系统提示词替代 agent 提示词。影响系统提示词构建', color:'#ff6b6b', toggle:'启动时', files:'systemPrompt.ts', features:['环境变量控制','提示词替换'] },
+  { name:'Ablation Baseline', activation:'内部实验配置', desc:'禁用多项功能的基线模式，用于模型评估和实验对照', color:'#e74c3c', toggle:'否', files:'cli.tsx / bootstrap', features:['实验对照','功能禁用'] },
+  { name:'Auto Mode (behavior)', activation:'CLAUDE_CODE_AUTO_MODE', desc:'自动模式行为：AI 分类器驱动权限决策，投机性并行 bash 分类', color:'#c084fc', toggle:'可切换', files:'autoModeState.ts / permissionSetup.ts', features:['yoloClassifier','投机性分类','电路熔断器'] },
+];
+
+const apiModes = [
+  { name:'AFK Mode', activation:'Beta Header 自动设置', desc:'发送 afk-mode-2026-01-31 Beta 头部。头部通过 afkModeHeaderLatched 锁定，/clear 和 /compact 时清除', color:'#00d4ff', toggle:'系统管理', files:'betas.ts / state.ts', note:'需 TRANSCRIPT_CLASSIFIER' },
+  { name:'Fast Mode', activation:'/fast 切换', desc:'切换到更快模型（opus-4-6）。状态：active 或 cooldown（速率限制/过载）。通过 org-level API 预取状态', color:'#00ff88', toggle:'是', files:'fastMode.ts / commands/fast.tsx', note:'CLAUDE_CODE_DISABLE_FAST_MODE 可禁用' },
+  { name:'Remote Mode', activation:'--remote / CLAUDE_CODE_REMOTE', desc:'远程执行模型，设置 --max-old-space-size=8192。使用远程代码执行模型', color:'#ffd93d', toggle:'启动时', files:'cli.tsx / bootstrap/state.ts', note:'启动时设定' },
+  { name:'Beta Headers', activation:'系统自动管理', desc:'afk/fast_mode/cache_editing/thinking_clear 等 Beta 头部。通过 Beta Header Latching 确保粘性行为', color:'#c084fc', toggle:'系统管理', files:'betas.ts / claude.ts', note:'API 级特性开关' },
+];
+
+const startupModes = [
+  { name:'Bare Mode', flag:'--bare / CLAUDE_CODE_SIMPLE', desc:'跳过 hooks、LSP、插件同步、技能目录扫描、Attribution、后台预取、Keychain 读取。显著减少启动时间和资源消耗', color:'#00d4ff', files:'envUtils.ts' },
+  { name:'Remote Mode', flag:'--remote / CLAUDE_CODE_REMOTE', desc:'远程执行，设置最大堆内存 8192MB', color:'#ffd93d', files:'cli.tsx / bootstrap/state.ts' },
+  { name:'Dangerously Skip Permissions', flag:'--dangerously-skip-permissions', desc:'绕过所有权限确认。安全检查：root/sudo 下禁止，仅允许在 Docker 容器或 bubblewrap 沙箱中无互联网访问时', color:'#ff6b6b', files:'main.tsx / setup.ts' },
+  { name:'Daemon Mode', flag:'--daemon-worker', desc:'后台守护进程工作模式，用于内部工作进程', color:'#c084fc', files:'cli.tsx' },
+  { name:'Bridge Mode', flag:'--bridge', desc:'桥接模式，用于连接远程 Claude 实例', color:'#7b2ff7', files:'main.tsx' },
+];
+
+const modeMatrix = [
+  { name:'default', perm:true, brief:false, plan:false, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:false },
+  { name:'acceptEdits', perm:true, brief:false, plan:false, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:false },
+  { name:'dontAsk', perm:true, brief:false, plan:false, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:false },
+  { name:'plan', perm:true, brief:false, plan:true, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:false },
+  { name:'bypassPermissions', perm:false, brief:false, plan:false, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:false },
+  { name:'auto', perm:true, brief:false, plan:false, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:true },
+  { name:'brief', perm:'-', brief:true, plan:false, fast:false, afk:false, bare:false, remote:false, sandbox:false, auto:false },
+  { name:'fast', perm:'-', brief:false, plan:false, fast:true, afk:false, bare:false, remote:false, sandbox:false, auto:false },
+  { name:'bare', perm:'-', brief:false, plan:false, fast:false, afk:false, bare:true, remote:false, sandbox:false, auto:false },
+  { name:'remote', perm:'-', brief:false, plan:false, fast:false, afk:false, bare:false, remote:true, sandbox:false, auto:false },
+];
+
+const permStateMachine = {
+  states: ['default', 'acceptEdits', 'dontAsk', 'plan', 'bypassPermissions', 'auto'],
+  transitions: [
+    { from:'default', to:'plan', trigger:'/plan 或 EnterPlanModeTool', note:'prePlanMode = default' },
+    { from:'plan', to:'default', trigger:'ExitPlanModeV2Tool', note:'恢复 prePlanMode' },
+    { from:'default', to:'auto', trigger:'--permission-mode auto', note:'需 TRANSCRIPT_CLASSIFIER' },
+    { from:'auto', to:'default', trigger:'Circuit breaker 触发', note:'回退到 default' },
+    { from:'default', to:'acceptEdits', trigger:'/permission acceptEdits', note:'文件写入自动允许' },
+    { from:'default', to:'dontAsk', trigger:'/permission dontAsk', note:'规则驱动自动决策' },
+    { from:'*', to:'bypassPermissions', trigger:'--dangerously-skip-permissions', note:'仅启动时' },
+    { from:'plan', to:'auto', trigger:'useAutoModeDuringPlan = true', note:'规划期也可用 auto' },
+  ]
+};
 
 const agentModes = {
   fresh: {
@@ -5361,6 +5476,192 @@ function renderInitFastPath() {
   el.innerHTML = html;
 }
 
+// ==================== MODES TAB RENDER ====================
+function renderModesTab() {
+  renderModeStats();
+  renderPermModes();
+  renderInternalPermModes();
+  renderBehaviorModes();
+  renderApiModes();
+  renderStartupModes();
+  renderModeMatrix();
+  renderPermStateMachine();
+}
+
+function renderModeStats() {
+  const el = document.getElementById('mode-stats');
+  if (!el) return;
+  el.innerHTML = modeStats.map(s => `<div class="stat-card"><div class="stat-value">${s.value}</div><div class="stat-label">${s.label}</div></div>`).join('');
+}
+
+function renderPermModes() {
+  const el = document.getElementById('perm-modes');
+  if (!el) return;
+  let html = '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">';
+  permModes.forEach(m => {
+    html += `<div style="padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid ${m.color}">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+        <strong style="color:${m.color};font-size:16px">${m.name}</strong>
+        <span class="tag tag-ro">${m.badge}</span>
+      </div>
+      <div style="color:var(--text-secondary);font-size:14px;margin-bottom:8px">${m.desc}</div>
+      <div style="color:var(--text-dim);font-size:13px"><strong>激活：</strong>${m.activation}</div>
+      <div style="color:var(--text-dim);font-size:13px;margin-top:2px"><strong>切换：</strong>${m.toggle}</div>
+    </div>`;
+  });
+  html += '</div>';
+  // Visual flow
+  html += '<div style="margin-top:16px;padding:12px;background:var(--bg-tertiary);border-radius:8px">';
+  html += '<strong style="color:var(--accent)">权限模式关系图：</strong>';
+  html += '<div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">';
+  html += '<span style="padding:4px 10px;background:var(--bg-card);border-radius:4px;color:#00d4ff;font-weight:bold">default</span>';
+  html += '<span style="color:var(--text-dim)">←→</span>';
+  html += '<span style="padding:4px 10px;background:var(--bg-card);border-radius:4px;color:#00ff88;font-weight:bold">acceptEdits</span>';
+  html += '<span style="color:var(--text-dim)">←→</span>';
+  html += '<span style="padding:4px 10px;background:var(--bg-card);border-radius:4px;color:#ffd93d;font-weight:bold">dontAsk</span>';
+  html += '<span style="color:var(--text-dim);margin-left:8px">（可互相切换）</span>';
+  html += '<span style="color:var(--text-dim);margin-left:16px">←→</span>';
+  html += '<span style="padding:4px 10px;background:var(--bg-card);border-radius:4px;color:#7b2ff7;font-weight:bold">plan</span>';
+  html += '<span style="color:var(--text-dim)">→ 退出恢复</span>';
+  html += '<span style="color:var(--text-dim);margin-left:16px">★</span>';
+  html += '<span style="padding:4px 10px;background:var(--bg-card);border-radius:4px;color:#ff6b6b;font-weight:bold">bypassPermissions</span>';
+  html += '<span style="color:var(--text-dim)">（仅启动时）</span>';
+  html += '</div></div>';
+  el.innerHTML = html;
+}
+
+function renderInternalPermModes() {
+  const el = document.getElementById('internal-perm-modes');
+  if (!el) return;
+  let html = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">';
+  internalPermModes.forEach(m => {
+    html += `<div style="padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid ${m.color}">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+        <strong style="color:${m.color};font-size:16px">${m.name}</strong>
+        <span class="tag tag-confirm">${m.badge}</span>
+      </div>
+      <div style="color:var(--text-secondary);font-size:14px;margin-bottom:8px">${m.desc}</div>
+      <div style="color:var(--text-dim);font-size:13px"><strong>激活：</strong>${m.activation}</div>
+      <div style="color:var(--text-dim);font-size:13px;margin-top:2px"><strong>切换：</strong>${m.toggle}</div>
+      <div style="color:#ff6b6b;font-size:12px;margin-top:4px">${m.note}</div>
+    </div>`;
+  });
+  html += '</div>';
+  // Auto mode dangerous permissions
+  html += '<div style="margin-top:16px;padding:12px;background:var(--bg-card);border-radius:8px">';
+  html += '<h4 style="color:#ff6b6b;font-size:14px;margin:0 0 8px">Auto Mode 危险权限剥离</h4>';
+  html += '<div style="color:var(--text-dim);font-size:13px;margin-bottom:8px">进入 auto 模式时，以下危险权限被 <code>stripDangerousPermissionsForAutoMode()</code> 移除，退出时 <code>restoreDangerousPermissions()</code> 恢复：</div>';
+  html += '<div style="display:flex;flex-wrap:wrap;gap:4px">';
+  ['python','node','deno','ruby','perl','php','npx','bunx','npm run','bash','ssh','zsh','fish','eval','exec','sudo','kubectl','aws','gcloud','gh','curl','wget','git'].forEach(cmd => {
+    html += `<span style="padding:2px 8px;background:rgba(255,107,107,0.1);border-radius:3px;font-size:12px;color:#ff6b6b;font-family:monospace">${cmd}</span>`;
+  });
+  html += '</div></div>';
+  el.innerHTML = html;
+}
+
+function renderBehaviorModes() {
+  const el = document.getElementById('behavior-modes');
+  if (!el) return;
+  let html = '';
+  behaviorModes.forEach((m, i) => {
+    html += `<div style="padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid ${m.color};margin-bottom:${i < behaviorModes.length-1 ? '12px' : '0'}">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+        <strong style="color:${m.color};font-size:16px">${m.name}</strong>
+        <span style="color:var(--text-dim);font-size:13px"><code>${m.files}</code></span>
+        <span style="margin-left:auto;color:var(--text-dim);font-size:13px">切换: ${m.toggle}</span>
+      </div>
+      <div style="color:var(--text-secondary);font-size:14px;margin-bottom:8px">${m.desc}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px">
+        ${m.features.map(f => `<span style="padding:2px 8px;background:var(--bg-tertiary);border-radius:3px;font-size:12px;color:var(--text-dim)">${f}</span>`).join('')}
+      </div>
+    </div>`;
+  });
+  el.innerHTML = html;
+}
+
+function renderApiModes() {
+  const el = document.getElementById('api-modes');
+  if (!el) return;
+  let html = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">';
+  apiModes.forEach(m => {
+    html += `<div style="padding:14px;background:var(--bg-card);border-radius:8px;border-left:3px solid ${m.color}">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+        <strong style="color:${m.color};font-size:16px">${m.name}</strong>
+        <span style="color:var(--text-dim);font-size:13px">切换: ${m.toggle}</span>
+      </div>
+      <div style="color:var(--text-secondary);font-size:14px;margin-bottom:8px">${m.desc}</div>
+      <div style="color:var(--text-dim);font-size:13px"><code>${m.files}</code></div>
+      ${m.note ? `<div style="color:#ffd93d;font-size:12px;margin-top:4px">${m.note}</div>` : ''}
+    </div>`;
+  });
+  html += '</div>';
+  // Beta headers explanation
+  html += '<div style="margin-top:16px;padding:12px;background:var(--bg-tertiary);border-radius:8px">';
+  html += '<strong style="color:var(--accent)">Beta Header Latching 机制：</strong>';
+  html += '<div style="color:var(--text-dim);font-size:13px;margin-top:4px">Beta 头部（afk/fast_mode/cache_editing/thinking_clear）一旦设为 true 即永久锁定（latched），不会自动翻转回 false。仅 <code>/clear</code> 和 <code>/compact</code> 通过 <code>clearBetaHeaderLatches()</code> 清除锁定状态。这确保 API 行为的一致性。</div>';
+  html += '</div>';
+  el.innerHTML = html;
+}
+
+function renderStartupModes() {
+  const el = document.getElementById('startup-modes');
+  if (!el) return;
+  let html = '<table><thead><tr><th>模式</th><th>CLI Flag</th><th>描述</th><th>源文件</th></tr></thead><tbody>';
+  startupModes.forEach(m => {
+    html += `<tr><td><strong style="color:${m.color}">${m.name}</strong></td><td><code>${m.flag}</code></td><td class="text-dim">${m.desc}</td><td class="text-dim"><code>${m.files}</code></td></tr>`;
+  });
+  html += '</tbody></table>';
+  html += '<p class="text-dim text-sm mt-8">启动模式在 CLI 解析时设定，会话期间不可更改。其中 --dangerously-skip-permissions 有严格的安全检查：root/sudo 下拒绝，仅允许在 Docker 容器或 bubblewrap 沙箱中且无互联网访问时运行。</p>';
+  el.innerHTML = html;
+}
+
+function renderModeMatrix() {
+  const el = document.getElementById('mode-matrix');
+  if (!el) return;
+  const cols = ['perm','brief','plan','fast','afk','bare','remote','auto'];
+  const colLabels = ['权限提示','Brief','Plan','Fast','AFK','Bare','Remote','Auto'];
+  let html = '<table><thead><tr><th>模式</th>';
+  colLabels.forEach(l => { html += `<th>${l}</th>`; });
+  html += '</tr></thead><tbody>';
+  modeMatrix.forEach(m => {
+    html += `<tr><td><strong>${m.name}</strong></td>`;
+    cols.forEach(c => {
+      const v = m[c];
+      if (v === true) html += '<td style="text-align:center"><span style="color:#00ff88">&#x2705;</span></td>';
+      else if (v === false) html += '<td style="text-align:center"><span style="color:var(--text-dim)">—</span></td>';
+      else html += `<td style="text-align:center"><span style="color:#ffd93d">${v}</span></td>`;
+    });
+    html += '</tr>';
+  });
+  html += '</tbody></table>';
+  el.innerHTML = html;
+}
+
+function renderPermStateMachine() {
+  const el = document.getElementById('perm-state-machine');
+  if (!el) return;
+  let html = '<table><thead><tr><th>从</th><th>到</th><th>触发条件</th><th>备注</th></tr></thead><tbody>';
+  permStateMachine.transitions.forEach(t => {
+    html += `<tr><td><code>${t.from}</code></td><td><code>${t.to}</code></td><td>${t.trigger}</td><td class="text-dim">${t.note}</td></tr>`;
+  });
+  html += '</tbody></table>';
+  // Plan Mode flow detail
+  html += '<div style="margin-top:16px;padding:12px;background:var(--bg-card);border-radius:8px;border-left:3px solid #7b2ff7">';
+  html += '<h4 style="color:#7b2ff7;font-size:14px;margin:0 0 8px">Plan Mode 完整流程</h4>';
+  html += '<div style="color:var(--text-secondary);font-size:14px;line-height:1.8">';
+  html += '<strong>进入：</strong>用户 <code>/plan</code> 或模型调用 <code>EnterPlanModeTool</code><br>';
+  html += '<strong>暂存：</strong>当前权限模式保存为 <code>prePlanMode</code>（如 default）<br>';
+  html += '<strong>剥离：</strong>若 prePlanMode 为 auto，剥离危险权限（python/node/npm 等）<br>';
+  html += '<strong>执行：</strong>系统提示词注入规划指令，模型探索代码但禁止写文件<br>';
+  html += '<strong>退出：</strong>模型调用 <code>ExitPlanModeV2Tool</code>，展示计划文件供用户审批<br>';
+  html += '<strong>编辑：</strong>用户可通过外部编辑器修改计划文件（/plan open）<br>';
+  html += '<strong>审批：</strong>对 teammates 若 <code>isPlanModeRequired()</code>，发送 <code>plan_approval_request</code> 给 team lead<br>';
+  html += '<strong>恢复：</strong>恢复 <code>prePlanMode</code>，电路熔断器检查（auto gate 关闭则回退 default）<br>';
+  html += '<strong>特性：</strong>Interview Phase（内部）引导结构化访谈；Pewter Ledger 实验控制计划文件结构';
+  html += '</div></div>';
+  el.innerHTML = html;
+}
+
 // ==================== INIT ====================
 renderArchitecture();
 renderLoop();
@@ -5375,6 +5676,7 @@ renderContextTab();
 renderMemoryTab();
 renderInitTab();
 renderToolExecutionSections();
+renderModesTab();
 
 </script>
 </body>
