@@ -205,6 +205,7 @@ select {
   <button class="tab-btn" data-tab="memory">&#x1f9e0; 记忆管理</button>
   <button class="tab-btn" data-tab="init">&#x1f680; 初始化流程</button>
   <button class="tab-btn" data-tab="modes">&#x2699; 模式系统</button>
+  <button class="tab-btn" data-tab="computeruse">&#x1f4bb; Computer Use</button>
 </div>
 <div id="main">
   <!-- Tab 1: Architecture -->
@@ -629,6 +630,44 @@ select {
     <h3 class="mt-16">Shift+Tab 模式切换循环</h3>
     <div class="card" id="shift-tab-cycle"></div>
   </div>
+
+  <!-- Tab: Computer Use -->
+  <div id="tab-computeruse" class="tab-content">
+    <h2>Computer Use MCP 集成</h2>
+    <p class="text-dim text-sm" style="font-size:13px">Claude Code 通过 MCP 协议集成 macOS 原生桌面控制能力。核心依赖 @ant/computer-use-input (Rust/enigo 键盘/鼠标输入) 和 @ant/computer-use-swift (Swift SCContentFilter/NSWorkspace 屏幕捕获)。需要 macOS Accessibility + Screen Recording TCC 权限。通过 GrowthBook 门控 <code>tengu_malort_pedway</code> 启用，订阅层级要求 Max/Pro（Ant 内部绕过）。</p>
+
+    <!-- Architecture Overview -->
+    <h3>架构分层</h3>
+    <div class="card" id="cu-arch"></div>
+
+    <!-- Tools List -->
+    <h3 class="mt-16">MCP 工具列表</h3>
+    <div class="card" id="cu-tools"></div>
+
+    <!-- Permission Flow -->
+    <h3 class="mt-16">TCC 权限流程</h3>
+    <div class="card" id="cu-perm-flow"></div>
+
+    <!-- Feature Gates -->
+    <h3 class="mt-16">Feature Gate 配置</h3>
+    <div class="card" id="cu-gates"></div>
+
+    <!-- Mouse Animation -->
+    <h3 class="mt-16">鼠标动画机制</h3>
+    <div class="card" id="cu-mouse-animation"></div>
+
+    <!-- Clipboard Input -->
+    <h3 class="mt-16">剪贴板输入验证</h3>
+    <div class="card" id="cu-clipboard"></div>
+
+    <!-- Key Files -->
+    <h3 class="mt-16">关键文件索引</h3>
+    <div class="card" id="cu-files"></div>
+
+    <!-- Load Characteristics -->
+    <h3 class="mt-16">负载特征分析</h3>
+    <div class="card" id="cu-load"></div>
+  </div>
 </div>
 <script>
 // ==================== DATA ====================
@@ -705,6 +744,99 @@ const tools = [
 ];
 
 const permPipelineSteps = ['Zod Schema校验','自动允许（只读工具）','投机性分类器','回填缺失权限','Skill权限钩子','插件权限钩子','危险文件检查','安全过滤器','用户确认','PermissionDenied钩子'];
+
+// ==================== COMPUTER USE DATA ====================
+const cuArchLayers = [
+  { name:'MCP Server 层', color:'#00d4ff', badge:'mcpServer.ts', items:['createComputerUseMcpServerForCli()','runComputerUseMcpServer() 子进程入口','buildComputerUseTools() 工具定义','normalizeNameForMCP() → mcp__computer-use__* 前缀'] },
+  { name:'Executor 层', color:'#7b2ff7', badge:'executor.ts', items:['createCliExecutor() 工厂函数','mouse: animatedMove (60fps ease-out cubic)、click','keyboard: typeViaClipboard (round-trip 验证)、keyPress','screenshot: captureExcluding (终端 BundleId 过滤)','app: prepareForAction、launch、activate','display: prepareDisplay、captureDisplay、getDisplayPoint','drainRunLoop() CFRunLoop 泵'] },
+  { name:'Native Input 层', color:'#00ff88', badge:'@ant/computer-use-input', items:['Rust enigo 库封装','macOS CGEvent 键盘/鼠标事件','Linux evdev (未启用)','Windows SendInput (未启用)'] },
+  { name:'Native Swift 层', color:'#ffd93d', badge:'@ant/computer-use-swift', items:['SCContentFilter 屏幕内容过滤','SCStreamOutput 屏幕捕获','NSWorkspace 应用管理','CGWindowListCopyWindowInfo 窗口列表','TCC 权限检测'] },
+  { name:'Gate 层', color:'#ff6b6b', badge:'gates.ts', items:['getChicagoEnabled() GrowthBook + 订阅检查','getChicagoSubGates() 功能开关','getChicagoCoordinateMode() pixels/normalized','USER_TYPE=ant 绕过','MONOREPO_ROOT_DIR 拒绝（防开发环境误用）'] },
+  { name:'Setup 层', color:'#e74c3c', badge:'setup.ts', items:['setupComputerUseMCP() 动态 MCP 配置','allowedTools 过滤','mcpConfig.servers[computer-use] 注入','runComputerUseMcpServer() 启动'] },
+  { name:'Approval UI 层', color:'#c084fc', badge:'ComputerUseApproval.tsx', items:['TCC 权限缺失面板（Accessibility/Screen Recording）','App Allowlist 面板','CLI_HOST_BUNDLE_ID sentinel（CLI 无窗口标记）','终端 BundleId 获取 + 排除'] },
+  { name:'Common 层', color:'#95a5a6', badge:'common.ts', items:['COMPUTER_USE_MCP_SERVER_NAME = "computer-use"','CLI_HOST_BUNDLE_ID sentinel','getTerminalBundleId() 终端检测','CLI_CU_CAPABILITIES 静态能力'] }
+];
+
+const cuTools = [
+  { name:'computer_use_mouse_move', desc:'移动鼠标到指定坐标', coord:'pixels/normalized', anim:'ease-out cubic 60fps' },
+  { name:'computer_use_mouse_click', desc:'鼠标点击（左/右/中键）', coord:'pixels/normalized', anim:'无动画' },
+  { name:'computer_use_keyboard_type', desc:'键盘输入文本', mode:'typeViaClipboard', verify:'round-trip verification' },
+  { name:'computer_use_keyboard_keypress', desc:'键盘按键', mode:'keyPress', key:'单个按键/组合键' },
+  { name:'computer_use_screenshot', desc:'屏幕截图', filter:'captureExcluding (终端)', format:'PNG/JPEG/WebP' },
+  { name:'computer_use_app_launch', desc:'启动应用', param:'bundleId', gate:'prepareForAction + launch' },
+  { name:'computer_use_app_activate', desc:'激活应用（带到前台）', param:'bundleId', gate:'prepareForAction + activate' },
+  { name:'computer_use_display_prepare', desc:'准备显示捕获', gate:'prepareDisplay', filter:'终端排除' },
+  { name:'computer_use_display_capture', desc:'捕获显示器截图', gate:'captureDisplay', format:'base64' },
+  { name:'computer_use_display_get_point', desc:'获取显示坐标', param:'displayId + point', coord:'normalized 转换' }
+];
+
+const cuPermSteps = [
+  { n:1, name:'检测平台', check:'process.platform === "darwin"', pass:'macOS', fail:'Linux/Windows → 不支持', color:'#00d4ff' },
+  { n:2, name:'GrowthBook Gate', check:'getDynamicConfig("tengu_malort_pedway").enabled', pass:'enabled=true', fail:'enabled=false → 跳过', color:'#7b2ff7' },
+  { n:3, name:'订阅检查', check:'getSubscriptionType() === "max" || "pro"', pass:'Max/Pro', fail:'Free → 跳过（Ant 绕过）', color:'#00ff88' },
+  { n:4, name:'Ant Monorepo 检查', check:'USER_TYPE=ant && MONOREPO_ROOT_DIR', pass:'无 MONOREPO_ROOT_DIR', fail:'拒绝（开发环境）', color:'#ffd93d' },
+  { n:5, name:'TCC Accessibility', check:'@ant/computer-use-swift 权限检测', pass:'已授权', fail:'弹出 TCC 面板请求', color:'#ff6b6b' },
+  { n:6, name:'TCC Screen Recording', check:'@ant/computer-use-swift 权限检测', pass:'已授权', fail:'弹出 TCC 面板请求', color:'#e74c3c' },
+  { n:7, name:'Setup MCP', check:'setupComputerUseMCP()', pass:'MCP 配置注入', fail:'—', color:'#c084fc' },
+  { n:8, name:'启动 MCP Server', check:'runComputerUseMcpServer()', pass:'子进程启动', fail:'—', color:'#95a5a6' }
+];
+
+const cuGates = [
+  { name:'tengu_malort_pedway', key:'enabled', default:false, desc:'GrowthBook 总开关' },
+  { name:'tengu_malort_pedway', key:'pixelValidation', default:false, desc:'像素验证（坐标范围检查）' },
+  { name:'tengu_malort_pedway', key:'clipboardPasteMultiline', default:true, desc:'多行剪贴板粘贴' },
+  { name:'tengu_malort_pedway', key:'mouseAnimation', default:true, desc:'鼠标动画（ease-out cubic）' },
+  { name:'tengu_malort_pedway', key:'hideBeforeAction', default:true, desc:'动作前隐藏窗口' },
+  { name:'tengu_malort_pedway', key:'autoTargetDisplay', default:true, desc:'自动目标显示器选择' },
+  { name:'tengu_malort_pedway', key:'clipboardGuard', default:true, desc:'剪贴板保护（round-trip 验证）' },
+  { name:'coordinateMode', key:'pixels/normalized', default:'pixels', desc:'坐标模式（冻结于首次读取）' }
+];
+
+const cuMouseAnimSteps = [
+  { n:1, step:'起点坐标', desc:'起点 (sx, sy)', detail:'当前鼠标位置' },
+  { n:2, step:'终点坐标', desc:'终点 (tx, ty)', detail:'目标位置（pixels 或 normalized 转换）' },
+  { n:3, step:'计算帧数', desc:'frames = Math.round(duration * 60)', detail:'默认 duration ≈ 200ms → 12 帧' },
+  { n:4, step:'每帧计算', desc:'progress = frame / frames', detail:'0 → 1 线性进度' },
+  { n:5, step:'Ease-out Cubic', desc:'ease = 1 - (1 - progress)³', detail:'开始快、结束慢' },
+  { n:6, step:'插值坐标', desc:'x = sx + (tx - sx) * ease', detail:'平滑过渡' },
+  { n:7, step:'CFRunLoop Pump', desc:'drainRunLoop()', detail:'等待 CFRunLoop 事件处理' },
+  { n:8, step:'设置位置', desc:'setPosition(x, y)', detail:'enigo 鼠标移动' },
+  { n:9, step:'下一帧', desc:'frame++ → 循环', detail:'直到 frames 完成' }
+];
+
+const cuClipboardSteps = [
+  { n:1, step:'获取剪贴板内容', desc:'originalText = getClipboardText()', detail:'保存原始内容' },
+  { n:2, step:'设置新内容', desc:'setClipboardText(text)', detail:'目标文本写入剪贴板' },
+  { n:3, step:'触发粘贴', desc:'keyPress("cmd+v") / "ctrl+v"', detail:'键盘粘贴事件' },
+  { n:4, step:'等待稳定', desc:'setTimeout(50ms)', detail:'等待粘贴完成' },
+  { n:5, step:'Round-trip 验证', desc:'verifyText = getClipboardText()', detail:'读取剪贴板验证' },
+  { n:6, step:'验证比较', desc:'verifyText === text', detail:'必须完全匹配' },
+  { n:7, step:'恢复原始', desc:'setClipboardText(originalText)', detail:'恢复用户剪贴板' },
+  { n:8, step:'验证失败处理', desc:'retry (最多 3 次)', detail:'失败 → 回退到逐字符输入' }
+];
+
+const cuKeyFiles = [
+  { file:'src/utils/computerUse/executor.ts', role:'核心执行器', desc:'createCliExecutor() 工厂函数，mouse/keyboard/screenshot/app/display 方法，drainRunLoop()' },
+  { file:'src/utils/computerUse/gates.ts', role:'Feature Gate', desc:'getChicagoEnabled() 启用检查，getChicagoSubGates() 功能开关，getChicagoCoordinateMode()' },
+  { file:'src/utils/computerUse/common.ts', role:'常量定义', desc:'COMPUTER_USE_MCP_SERVER_NAME, CLI_HOST_BUNDLE_ID sentinel, getTerminalBundleId()' },
+  { file:'src/utils/computerUse/mcpServer.ts', role:'MCP Server', desc:'createComputerUseMcpServerForCli(), runComputerUseMcpServer() 子进程入口' },
+  { file:'src/utils/computerUse/setup.ts', role:'动态配置', desc:'setupComputerUseMCP() MCP 配置注入，allowedTools 过滤' },
+  { file:'src/components/permissions/ComputerUseApproval/ComputerUseApproval.tsx', role:'权限 UI', desc:'TCC 权限面板，App Allowlist 面板，CLI 无窗口处理' },
+  { file:'src/tools/FileReadTool/imageProcessor.ts', role:'图像处理', desc:'Sharp 图像压缩，PNG/JPEG/WebP 格式，native module 回退' },
+  { file:'src/utils/imagePaste.ts', role:'剪贴板图像', desc:'hasImageInClipboard(), getImageFromClipboard(), NSPasteboard/osascript' },
+  { file:'src/utils/imageResizer.ts', role:'图像压缩', desc:'maybeResizeAndDownsampleImageBuffer(), JPEG 80→60→40→20, PNG palettization' },
+  { file:'@ant/computer-use-input', role:'Native Input', desc:'Rust enigo 库，macOS CGEvent 键盘/鼠标' },
+  { file:'@ant/computer-use-swift', role:'Native Swift', desc:'SCContentFilter 屏幕捕获，NSWorkspace 应用管理，TCC 权限' }
+];
+
+const cuLoadChars = [
+  { category:'CPU 密集', items:['鼠标动画 (60fps ease-out cubic)', '屏幕截图处理 (Sharp 压缩)', 'CFRunLoop pump (每帧)', '坐标插值计算'], color:'#7b2ff7' },
+  { category:'I/O 密集', items:['屏幕捕获 (SCStreamOutput)', '剪贴板读写 (NSPasteboard)', '应用启动/激活 (NSWorkspace)', 'TCC 权限查询'], color:'#00d4ff' },
+  { category:'网络负载', items:'MCP Server 进程通信 (stdio)', color:'#ffd93d' },
+  { category:'内存占用', items:['截图 Buffer (未压缩)', 'Sharp 处理中间态', 'CFRunLoop 事件队列'], color:'#ff6b6b' },
+  { category:'延迟敏感', items:['鼠标动画帧率 (60fps)', '键盘输入响应 (<50ms)', '截图捕获 (<100ms)', '应用切换 (<200ms)'], color:'#00ff88' },
+  { category:'并发限制', items:['鼠标移动：串行（动画帧顺序）', '键盘输入：串行（逐字符/粘贴）', '截图：可并行', '应用操作：可并行'], color:'#e74c3c' }
+];
 
 // ==================== INITIALIZATION FLOW DATA ====================
 const initStats = [
@@ -6135,6 +6267,226 @@ function selectModeFlow(index) {
   renderModeFlows();
 }
 
+// ==================== COMPUTER USE RENDER ====================
+function renderComputerUseTab() {
+  renderCuArch();
+  renderCuTools();
+  renderCuPermFlow();
+  renderCuGates();
+  renderCuMouseAnimation();
+  renderCuClipboard();
+  renderCuFiles();
+  renderCuLoad();
+}
+
+function renderCuArch() {
+  const el = document.getElementById('cu-arch');
+  if (!el) return;
+  let html = '<div style="display:flex;gap:8px;flex-wrap:wrap">';
+  cuArchLayers.forEach((l, i) => {
+    html += `<div style="flex:1;min-width:280px;padding:14px;background:var(--bg-card);border-radius:8px;border-left:4px solid ${l.color}">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+        <strong style="color:${l.color};font-size:14px">${l.name}</strong>
+        <span class="tag tag-ro">${l.badge}</span>
+      </div>
+      <div style="color:var(--text-secondary);font-size:13px">${l.items.map(x => `<div style="padding:2px 0">&bull; ${x}</div>`).join('')}</div>
+    </div>`;
+  });
+  html += '</div>';
+  el.innerHTML = html;
+}
+
+function renderCuTools() {
+  const el = document.getElementById('cu-tools');
+  if (!el) return;
+  let html = '<table><thead><tr><th>MCP 工具名</th><th>描述</th><th>坐标/模式</th><th>动画/验证</th></tr></thead><tbody>';
+  cuTools.forEach(t => {
+    html += `<tr>
+      <td><code style="color:#00d4ff">mcp__computer-use__${t.name}</code></td>
+      <td style="color:var(--text-secondary)">${t.desc}</td>
+      <td><span class="tag tag-parallel">${t.coord || t.mode || t.key}</span></td>
+      <td style="color:var(--text-dim)">${t.anim || t.verify || t.filter || t.gate || t.format || ''}</td>
+    </tr>`;
+  });
+  html += '</tbody></table>';
+  html += '<div style="margin-top:12px;color:var(--text-dim);font-size:13px"><strong>命名规则：</strong><code>normalizeNameForMCP(name)</code> → <code>mcp__computer-use__${tool_name}</code>（MCP 服务器名 + 工具名）</div>';
+  el.innerHTML = html;
+}
+
+function renderCuPermFlow() {
+  const el = document.getElementById('cu-perm-flow');
+  if (!el) return;
+  const svgW = 900, svgH = 520;
+  let svg = `<svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%;max-width:${svgW}px;display:block;margin:0 auto">
+    <defs><marker id="arrow-cu" viewBox="0 0 10 7" refX="5" refY="3.5" markerWidth="7" markerHeight="5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="var(--border)"/></marker></defs>`;
+
+  cuPermSteps.forEach((s, i) => {
+    const y = 30 + i * 55;
+    const w = 700, h = 45;
+    svg += `<rect x="100" y="${y}" width="${w}" height="${h}" rx="8" fill="var(--bg-card)" stroke="${s.color}" stroke-width="1.5"/>`;
+    svg += `<circle cx="130" cy="${y+22}" r="14" fill="${s.color}"/>`;
+    svg += `<text x="130" y="${y+27}" text-anchor="middle" fill="#000" font-size="13" font-weight="bold">${s.n}</text>`;
+    svg += `<text x="160" y="${y+18}" fill="${s.color}" font-size="13" font-weight="bold">${s.name}</text>`;
+    svg += `<text x="160" y="${y+35}" fill="var(--text-dim)" font-size="12">${s.check}</text>`;
+    svg += `<text x="710" y="${y+18}" text-anchor="end" fill="#00ff88" font-size="12">${s.pass}</text>`;
+    svg += `<text x="710" y="${y+35}" text-anchor="end" fill="#ff6b6b" font-size="12">${s.fail}</text>`;
+    if (i < cuPermSteps.length - 1) {
+      svg += `<line x1="450" y1="${y+h}" x2="450" y2="${y+55}" stroke="var(--border)" stroke-width="1.5" marker-end="url(#arrow-cu)"/>`;
+    }
+  });
+  svg += '</svg>';
+  el.innerHTML = svg;
+}
+
+function renderCuGates() {
+  const el = document.getElementById('cu-gates');
+  if (!el) return;
+  let html = '<table><thead><tr><th>GrowthBook Key</th><th>子开关</th><th>默认值</th><th>说明</th></tr></thead><tbody>';
+  cuGates.forEach(g => {
+    const defaultColor = g.default === true ? '#00ff88' : g.default === false ? '#ff6b6b' : '#ffd93d';
+    html += `<tr>
+      <td><code style="color:#7b2ff7">${g.name}</code></td>
+      <td style="color:var(--text-secondary)">${g.key}</td>
+      <td style="color:${defaultColor};font-weight:bold">${g.default}</td>
+      <td style="color:var(--text-dim)">${g.desc}</td>
+    </tr>`;
+  });
+  html += '</tbody></table>';
+  html += '<div style="margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:12px">';
+  html += '<div style="padding:12px;background:var(--bg-tertiary);border-radius:6px">';
+  html += '<h4 style="color:#00d4ff;font-size:13px;margin:0 0 6px">订阅层级要求</h4>';
+  html += '<div style="font-size:14px;color:var(--text-secondary)">Max 或 Pro 订阅。Ant 用户通过 <code>USER_TYPE=ant</code> 绕过订阅检查。</div>';
+  html += '</div>';
+  html += '<div style="padding:12px;background:var(--bg-tertiary);border-radius:6px">';
+  html += '<h4 style="color:#ff6b6b;font-size:13px;margin:0 0 6px">Monorepo 拒绝</h4>';
+  html += '<div style="font-size:14px;color:var(--text-secondary)">Ant 用户在 monorepo 开发环境自动拒绝（<code>MONOREPO_ROOT_DIR</code> 检测），除非设置 <code>ALLOW_ANT_COMPUTER_USE_MCP=1</code>。</div>';
+  html += '</div>';
+  html += '</div>';
+  el.innerHTML = html;
+}
+
+function renderCuMouseAnimation() {
+  const el = document.getElementById('cu-mouse-animation');
+  if (!el) return;
+  let html = '<div style="display:flex;gap:8px;flex-wrap:wrap">';
+  cuMouseAnimSteps.forEach((s, i) => {
+    const arrow = i < cuMouseAnimSteps.length - 1 ? '<span style="color:var(--text-dim);font-size:20px;margin-left:4px">&#x2192;</span>' : '';
+    html += `<div style="flex:1;min-width:120px;padding:10px;background:var(--bg-card);border-radius:6px;border-top:3px solid #00d4ff">
+      <div style="color:#00d4ff;font-size:13px;font-weight:bold;margin-bottom:4px">${s.n}. ${s.step}</div>
+      <div style="color:var(--text-secondary);font-size:13px">${s.desc}</div>
+      <div style="color:var(--text-dim);font-size:12px;margin-top:2px">${s.detail}</div>
+    </div>${arrow}`;
+  });
+  html += '</div>';
+
+  // Ease-out cubic curve
+  html += '<div style="margin-top:16px;padding:14px;background:var(--bg-tertiary);border-radius:8px">';
+  html += '<h4 style="color:#7b2ff7;font-size:13px;margin:0 0 12px">Ease-out Cubic 曲线公式</h4>';
+  html += '<svg viewBox="0 0 300 150" style="width:300px;display:block;margin:0 auto">';
+  html += '<line x1="20" y1="130" x2="280" y2="130" stroke="var(--border)" stroke-width="1"/>';
+  html += '<line x1="20" y1="130" x2="20" y2="20" stroke="var(--border)" stroke-width="1"/>';
+  html += '<text x="290" y="135" fill="var(--text-dim)" font-size="11">progress</text>';
+  html += '<text x="10" y="20" fill="var(--text-dim)" font-size="11">ease</text>';
+  let path = 'M 20 130';
+  for(let x = 20; x <= 280; x += 5) {
+    const progress = (x - 20) / 260;
+    const ease = 1 - Math.pow(1 - progress, 3);
+    const y = 130 - ease * 110;
+    path += ` L ${x} ${y}`;
+  }
+  html += `<path d="${path}" fill="none" stroke="#00ff88" stroke-width="2"/>`;
+  html += '<text x="150" y="75" fill="#00ff88" font-size="12">ease = 1 - (1 - progress)³</text>';
+  html += '</svg>';
+  html += '<div style="margin-top:8px;color:var(--text-dim);font-size:13px"><strong>效果：</strong>开始快（大步移动）、结束慢（精确定位）。60fps 帧率 → 每帧 ~16.67ms。默认 duration ≈ 200ms → 12 帧。</div>';
+  html += '</div>';
+  el.innerHTML = html;
+}
+
+function renderCuClipboard() {
+  const el = document.getElementById('cu-clipboard');
+  if (!el) return;
+  let html = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">';
+
+  html += '<div>';
+  html += '<h4 style="color:#00d4ff;font-size:14px;margin:0 0 12px">typeViaClipboard 流程</h4>';
+  cuClipboardSteps.forEach((s, i) => {
+    const arrow = i < cuClipboardSteps.length - 1 ? '<div style="text-align:center;color:var(--text-dim);font-size:16px">&#x2193;</div>' : '';
+    html += `<div style="padding:8px 12px;background:var(--bg-card);border-radius:6px;border-left:3px solid ${i < 6 ? '#00ff88' : '#ff6b6b'}">
+      <span style="background:var(--bg-tertiary);color:#00d4ff;padding:2px 8px;border-radius:3px;font-size:12px;font-weight:bold">${s.n}</span>
+      <span style="color:var(--text-secondary);font-size:13px;margin-left:8px">${s.step}</span>
+      <div style="color:var(--text-dim);font-size:12px;margin-top:2px">${s.detail}</div>
+    </div>${arrow}`;
+  });
+  html += '</div>';
+
+  html += '<div>';
+  html += '<h4 style="color:#ff6b6b;font-size:14px;margin:0 0 12px">安全机制</h4>';
+  html += '<div style="padding:12px;background:var(--bg-card);border-radius:6px;border:1px solid #ff6b6b">';
+  html += '<div style="color:var(--text-secondary);font-size:14px;line-height:1.7">';
+  html += '<strong style="color:#00ff88">Round-trip 验证：</strong>剪贴板写入后必须读取验证，确保内容完全匹配。<br>';
+  html += '<strong style="color:#ffd93d">恢复原始内容：</strong>操作完成后恢复用户原始剪贴板内容。<br>';
+  html += '<strong style="color:#ff6b6b">失败回退：</strong>验证失败 → 最多重试 3 次 → 回退到逐字符 keyPress 输入。<br>';
+  html += '<strong style="color:#7b2ff7">多行支持：</strong><code>clipboardPasteMultiline</code> 门控支持多行文本粘贴。';
+  html += '</div></div>';
+  html += '<h4 style="color:#7b2ff7;font-size:14px;margin:12px 0 8px">剪贴板保护门控</h4>';
+  html += '<div style="padding:12px;background:var(--bg-tertiary);border-radius:6px">';
+  html += '<table style="font-size:13px"><tr><td><code>clipboardGuard</code></td><td style="color:#00ff88">true</td><td>启用 round-trip 验证</td></tr>';
+  html += '<tr><td><code>clipboardPasteMultiline</code></td><td style="color:#00ff88">true</td><td>支持多行粘贴</td></tr></table>';
+  html += '</div></div>';
+  html += '</div>';
+  el.innerHTML = html;
+}
+
+function renderCuFiles() {
+  const el = document.getElementById('cu-files');
+  if (!el) return;
+  let html = '<table><thead><tr><th>文件路径</th><th>角色</th><th>说明</th></tr></thead><tbody>';
+  cuKeyFiles.forEach(f => {
+    html += `<tr>
+      <td><code style="color:#00d4ff;font-size:13px">${f.file}</code></td>
+      <td><span style="background:var(--bg-tertiary);color:#7b2ff7;padding:2px 8px;border-radius:4px;font-size:13px">${f.role}</span></td>
+      <td style="color:var(--text-dim);font-size:14px">${f.desc}</td>
+    </tr>`;
+  });
+  html += '</tbody></table>';
+  el.innerHTML = html;
+}
+
+function renderCuLoad() {
+  const el = document.getElementById('cu-load');
+  if (!el) return;
+  let html = '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">';
+  cuLoadChars.forEach(c => {
+    html += `<div style="padding:14px;background:var(--bg-card);border-radius:8px;border-left:4px solid ${c.color}">
+      <div style="color:${c.color};font-size:14px;font-weight:bold;margin-bottom:8px">${c.category}</div>`;
+    if (Array.isArray(c.items)) {
+      c.items.forEach(item => {
+        html += `<div style="color:var(--text-secondary);font-size:13px;padding:2px 0">&bull; ${item}</div>`;
+      });
+    } else {
+      html += `<div style="color:var(--text-secondary);font-size:13px">${c.items}</div>`;
+    }
+    html += '</div>';
+  });
+  html += '</div>';
+  html += '<div style="margin-top:16px;padding:14px;background:var(--bg-tertiary);border-radius:8px">';
+  html += '<h4 style="color:var(--accent);font-size:14px;margin:0 0 12px">负载特征总结</h4>';
+  html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">';
+  html += '<div style="color:var(--text-secondary);font-size:14px;line-height:1.7">';
+  html += '<strong style="color:#7b2ff7">CPU 密集：</strong>鼠标动画每帧计算 + CFRunLoop pump + Sharp 图像压缩。<br>';
+  html += '<strong style="color:#00d4ff">I/O 密集：</strong>屏幕捕获（SCStreamOutput）+ 剪贴板读写 + NSWorkspace 应用操作。<br>';
+  html += '<strong style="color:#ff6b6b">内存：</strong>截图 Buffer（未压缩）+ Sharp 处理中间态。';
+  html += '</div>';
+  html += '<div style="color:var(--text-secondary);font-size:14px;line-height:1.7">';
+  html += '<strong style="color:#00ff88">延迟敏感：</strong>鼠标 60fps、键盘 <50ms、截图 <100ms。<br>';
+  html += '<strong style="color:#e74c3c">并发限制：</strong>鼠标/键盘必须串行（帧/字符顺序），截图/应用可并行。<br>';
+  html += '<strong style="color:#ffd93d">网络：</strong>MCP Server 子进程 stdio 通信（本地 IPC）。';
+  html += '</div>';
+  html += '</div></div>';
+  el.innerHTML = html;
+}
+
 // ==================== SHIFT+TAB CYCLE RENDER ====================
 function renderShiftTabCycle() {
   const el = document.getElementById('shift-tab-cycle');
@@ -6213,6 +6565,7 @@ renderModesTab();
 renderPermDecisionTree();
 renderModeFlows();
 renderShiftTabCycle();
+renderComputerUseTab();
 
 </script>
 </body>
