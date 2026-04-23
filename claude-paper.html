@@ -637,15 +637,20 @@ select {
     <p class="text-dim text-sm" style="font-size:13px">Claude Code 通过 MCP 协议集成 macOS 原生桌面控制能力。核心依赖 @ant/computer-use-input (Rust/enigo 键盘/鼠标输入) 和 @ant/computer-use-swift (Swift SCContentFilter/NSWorkspace 屏幕捕获)。需要 macOS Accessibility + Screen Recording TCC 权限。通过 GrowthBook 门控 <code>tengu_malort_pedway</code> 启用，订阅层级要求 Max/Pro（Ant 内部绕过）。</p>
 
     <!-- Architecture Overview -->
-    <h3>架构分层</h3>
+    <h3>架构分层（自上而下数据流）</h3>
+    <p class="text-dim text-sm" style="font-size:13px;margin-bottom:8px">从 queryLoop 工具调用到 macOS 系统服务的完整数据流。Gate/Setup/Approval 模块在初始化阶段介入。</p>
     <div class="card" id="cu-arch"></div>
+
+    <!-- Data Flow Diagram -->
+    <h3 class="mt-16">工具调用数据流</h3>
+    <div class="card" id="cu-dataflow"></div>
 
     <!-- Tools List -->
     <h3 class="mt-16">MCP 工具列表</h3>
     <div class="card" id="cu-tools"></div>
 
     <!-- Permission Flow -->
-    <h3 class="mt-16">TCC 权限流程</h3>
+    <h3 class="mt-16">初始化权限流程</h3>
     <div class="card" id="cu-perm-flow"></div>
 
     <!-- Feature Gates -->
@@ -747,17 +752,6 @@ const tools = [
 const permPipelineSteps = ['Zod Schema校验','自动允许（只读工具）','投机性分类器','回填缺失权限','Skill权限钩子','插件权限钩子','危险文件检查','安全过滤器','用户确认','PermissionDenied钩子'];
 
 // ==================== COMPUTER USE DATA ====================
-const cuArchLayers = [
-  { name:'MCP Server 层', color:'#00d4ff', badge:'mcpServer.ts', items:['createComputerUseMcpServerForCli()','runComputerUseMcpServer() 子进程入口','buildComputerUseTools() 工具定义','normalizeNameForMCP() → mcp__computer-use__* 前缀'] },
-  { name:'Executor 层', color:'#7b2ff7', badge:'executor.ts', items:['createCliExecutor() 工厂函数','mouse: animatedMove (60fps ease-out cubic)、click','keyboard: typeViaClipboard (round-trip 验证)、keyPress','screenshot: captureExcluding (终端 BundleId 过滤)','app: prepareForAction、launch、activate','display: prepareDisplay、captureDisplay、getDisplayPoint','drainRunLoop() CFRunLoop 泵'] },
-  { name:'Native Input 层', color:'#00ff88', badge:'@ant/computer-use-input', items:['Rust enigo 库封装','macOS CGEvent 键盘/鼠标事件','Linux evdev (未启用)','Windows SendInput (未启用)'] },
-  { name:'Native Swift 层', color:'#ffd93d', badge:'@ant/computer-use-swift', items:['SCContentFilter 屏幕内容过滤','SCStreamOutput 屏幕捕获','NSWorkspace 应用管理','CGWindowListCopyWindowInfo 窗口列表','TCC 权限检测'] },
-  { name:'Gate 层', color:'#ff6b6b', badge:'gates.ts', items:['getChicagoEnabled() GrowthBook + 订阅检查','getChicagoSubGates() 功能开关','getChicagoCoordinateMode() pixels/normalized','USER_TYPE=ant 绕过','MONOREPO_ROOT_DIR 拒绝（防开发环境误用）'] },
-  { name:'Setup 层', color:'#e74c3c', badge:'setup.ts', items:['setupComputerUseMCP() 动态 MCP 配置','allowedTools 过滤','mcpConfig.servers[computer-use] 注入','runComputerUseMcpServer() 启动'] },
-  { name:'Approval UI 层', color:'#c084fc', badge:'ComputerUseApproval.tsx', items:['TCC 权限缺失面板（Accessibility/Screen Recording）','App Allowlist 面板','CLI_HOST_BUNDLE_ID sentinel（CLI 无窗口标记）','终端 BundleId 获取 + 排除'] },
-  { name:'Common 层', color:'#95a5a6', badge:'common.ts', items:['COMPUTER_USE_MCP_SERVER_NAME = "computer-use"','CLI_HOST_BUNDLE_ID sentinel','getTerminalBundleId() 终端检测','CLI_CU_CAPABILITIES 静态能力'] }
-];
-
 const cuTools = [
   { name:'computer_use_mouse_move', desc:'移动鼠标到指定坐标', coord:'pixels/normalized', anim:'ease-out cubic 60fps' },
   { name:'computer_use_mouse_click', desc:'鼠标点击（左/右/中键）', coord:'pixels/normalized', anim:'无动画' },
@@ -898,20 +892,6 @@ const cuImpactOnInference = [
     ]
   }
 ];
-
-// 架构分层（重新设计：自上而下栈式）
-const cuArchStack = {
-  top: { name:'应用层 (Claude Code CLI)', desc:'queryLoop → MCP Client → 工具调用路由', color:'#95a5a6' },
-  layers: [
-    { level:'L4', name:'MCP Server 进程', desc:'runComputerUseMcpServer() 子进程，stdio IPC 通信', file:'mcpServer.ts', color:'#00d4ff' },
-    { level:'L3', name:'Executor 执行器', desc:'createCliExecutor() 工厂：mouse/keyboard/screenshot/app/display', file:'executor.ts', color:'#7b2ff7' },
-    { level:'L2', name:'Native 原生模块', desc:['@ant/computer-use-input (Rust enigo)', '@ant/computer-use-swift (SCContentFilter)'], color:'#00ff88' },
-    { level:'L1', name:'macOS 系统服务', desc:['CGEvent (键盘/鼠标事件)', 'SCStreamOutput (屏幕捕获)', 'NSWorkspace (应用管理)', 'TCC (权限框架)'], color:'#ffd93d' },
-  ],
-  gates: { name:'Feature Gate', desc:'gates.ts: GrowthBook + 订阅检查 + Monorepo 拒绝', color:'#ff6b6b' },
-  setup: { name:'Setup 配置', desc:'setup.ts: setupComputerUseMCP() → 动态 MCP 配置注入', color:'#e74c3c' },
-  approval: { name:'Approval UI', desc:'ComputerUseApproval.tsx: TCC 权限面板 + App Allowlist', color:'#c084fc' }
-};
 
 // ==================== INITIALIZATION FLOW DATA ====================
 const initStats = [
@@ -6345,6 +6325,7 @@ function selectModeFlow(index) {
 // ==================== COMPUTER USE RENDER ====================
 function renderComputerUseTab() {
   renderCuArch();
+  renderCuDataflow();
   renderCuTools();
   renderCuPermFlow();
   renderCuGates();
@@ -6358,99 +6339,111 @@ function renderCuArch() {
   const el = document.getElementById('cu-arch');
   if (!el) return;
 
-  // Stack-style architecture visualization
-  const svgW = 900, svgH = 540;
-  let svg = `<svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%;max-width:${svgW}px;display:block;margin:0 auto">
-    <defs>
-      <marker id="arrow-arch" viewBox="0 0 10 7" refX="5" refY="3.5" markerWidth="7" markerHeight="5" orient="auto">
-        <polygon points="0 0, 10 3.5, 0 7" fill="var(--border)"/></marker>
-      <linearGradient id="grad-top" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#95a5a6" stop-opacity="0.3"/>
-        <stop offset="100%" stop-color="#95a5a6" stop-opacity="0.1"/>
-      </linearGradient>
-    </defs>`;
+  // Simple layer cards with clear hierarchy
+  const layers = [
+    { level:'应用层', name:'Claude Code CLI', desc:'queryLoop → MCP Client → 工具路由', file:'src/QueryEngine.ts', color:'#95a5a6', items:['工具调用决策', 'partitionToolCalls 分组', 'runTools 执行'] },
+    { level:'L4', name:'MCP Server 进程', desc:'子进程隔离，stdio IPC 通信', file:'mcpServer.ts', color:'#00d4ff', items:['runComputerUseMcpServer()', 'buildComputerUseTools()', 'normalizeNameForMCP()'] },
+    { level:'L3', name:'Executor 执行器', desc:'CLI 专用工厂：mouse/keyboard/screenshot', file:'executor.ts', color:'#7b2ff7', items:['createCliExecutor()', 'animatedMove 60fps', 'typeViaClipboard', 'captureExcluding', 'drainRunLoop()'] },
+    { level:'L2', name:'Native 原生模块', desc:'Rust + Swift 双模块', file:'@ant/computer-use-*', color:'#00ff88', items:['@ant/computer-use-input (Rust enigo)', '@ant/computer-use-swift (SCContentFilter)', 'CGEvent 键盘/鼠标', 'NSWorkspace 应用管理'] },
+    { level:'L1', name:'macOS 系统服务', desc:'底层系统 API', file:'macOS SDK', color:'#ffd93d', items:['TCC 权限框架', 'SCStreamOutput 屏幕捕获', 'NSPasteboard 剪贴板', 'CGWindowList 窗口列表'] }
+  ];
 
-  // Top layer: Application
-  const topY = 20;
-  svg += `<rect x="30" y="${topY}" width="${svgW-60}" height="50" rx="6" fill="url(#grad-top)" stroke="#95a5a6" stroke-width="2"/>`;
-  svg += `<text x="60" y="${topY+25}" fill="#95a5a6" font-size="13" font-weight="bold">${cuArchStack.top.name}</text>`;
-  svg += `<text x="60" y="${topY+42}" fill="var(--text-dim)" font-size="12">${cuArchStack.top.desc}</text>`;
+  let html = '<div style="position:relative">';
 
-  // Arrow down
-  svg += `<line x1="${svgW/2}" y1="${topY+50}" x2="${svgW/2}" y2="${topY+60}" stroke="var(--border)" stroke-width="2" marker-end="url(#arrow-arch)"/>`;
+  // Vertical stack with arrows
+  layers.forEach((l, i) => {
+    html += `<div style="margin-bottom:8px;padding:14px 16px;background:var(--bg-card);border-radius:8px;border-left:4px solid ${l.color};position:relative">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">
+        <span style="background:${l.color};color:#000;padding:3px 10px;border-radius:4px;font-size:13px;font-weight:bold">${l.level}</span>
+        <strong style="color:${l.color};font-size:14px">${l.name}</strong>
+        <span style="color:var(--text-dim);font-size:12px;margin-left:auto"><code>${l.file}</code></span>
+      </div>
+      <div style="color:var(--text-secondary);font-size:13px;margin-bottom:6px">${l.desc}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        ${l.items.map(item => `<span style="background:var(--bg-tertiary);padding:2px 8px;border-radius:3px;font-size:12px;color:var(--text-dim)">${item}</span>`).join('')}
+      </div>
+    </div>`;
 
-  // Stack layers (L4 → L1, top to bottom)
-  const layerYStart = 80;
-  const layerH = 55;
-  const layerGap = 15;
-
-  cuArchStack.layers.forEach((l, i) => {
-    const y = layerYStart + i * (layerH + layerGap);
-    svg += `<rect x="30" y="${y}" width="${svgW-60}" height="${layerH}" rx="6" fill="var(--bg-card)" stroke="${l.color}" stroke-width="2"/>`;
-    svg += `<rect x="30" y="${y}" width="50" height="${layerH}" rx="6 0 0 6" fill="${l.color}" opacity="0.2"/>`;
-    svg += `<text x="50" y="${y+20}" fill="${l.color}" font-size="13" font-weight="bold">${l.level}</text>`;
-    svg += `<text x="100" y="${y+20}" fill="var(--text-primary)" font-size="13" font-weight="bold">${l.name}</text>`;
-    svg += `<text x="100" y="${y+38}" fill="var(--text-dim)" font-size="12">${l.file ? l.file + ' — ' : ''}${Array.isArray(l.desc) ? l.desc.join(', ') : l.desc}</text>`;
-
-    if (i < cuArchStack.layers.length - 1) {
-      svg += `<line x1="${svgW/2}" y1="${y+layerH}" x2="${svgW/2}" y2="${y+layerH+layerGap}" stroke="var(--border)" stroke-width="2" marker-end="url(#arrow-arch)"/>`;
+    if (i < layers.length - 1) {
+      html += `<div style="text-align:center;color:var(--text-dim);font-size:20px;margin:2px 0">&#x2193;</div>`;
     }
   });
 
-  // Bottom: macOS System Services (L1 already rendered above)
-  const lastLayerY = layerYStart + (cuArchStack.layers.length - 1) * (layerH + layerGap);
+  html += '</div>';
 
-  // Side panels: Gates, Setup, Approval
-  const sideX = svgW - 260;
-  const sideW = 220;
-  const sideH = 80;
-  const sideGap = 20;
+  // Side modules
+  html += '<div style="margin-top:16px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">';
 
-  // Gate panel (left side)
-  const gateY = layerYStart + 40;
-  svg += `<rect x="50" y="${gateY}" width="${sideW}" height="${sideH}" rx="6" fill="var(--bg-card)" stroke="${cuArchStack.gates.color}" stroke-width="1.5" stroke-dasharray="4,2"/>`;
-  svg += `<text x="60" y="${gateY+20}" fill="${cuArchStack.gates.color}" font-size="12" font-weight="bold">&#x1f6ab; ${cuArchStack.gates.name}</text>`;
-  svg += `<text x="60" y="${gateY+38}" fill="var(--text-dim)" font-size="11">${cuArchStack.gates.desc}</text>`;
-  svg += `<line x1="270" y1="${gateY+sideH/2}" x2="30" y2="${gateY+sideH/2+20}" stroke="${cuArchStack.gates.color}" stroke-width="1" stroke-dasharray="4,2" opacity="0.5"/>`;
+  const sideModules = [
+    { name:'Gate 门控', color:'#ff6b6b', icon:'&#x1f6ab;', desc:'gates.ts', items:['GrowthBook: tengu_malort_pedway', '订阅检查: Max/Pro', 'USER_TYPE=ant 绕过', 'MONOREPO_ROOT_DIR 拒绝'] },
+    { name:'Setup 配置', color:'#e74c3c', icon:'&#x2699;', desc:'setup.ts', items:['setupComputerUseMCP()', 'mcpConfig 注入', 'allowedTools 过滤', '启动 MCP 子进程'] },
+    { name:'Approval 权限', color:'#c084fc', icon:'&#x1f512;', desc:'ComputerUseApproval.tsx', items:['TCC Accessibility 面板', 'TCC Screen Recording 面板', 'App Allowlist 管理', 'CLI 无窗口 sentinel'] }
+  ];
 
-  // Setup panel (right side, at L3)
-  const setupY = layerYStart + 1 * (layerH + layerGap) + 10;
-  svg += `<rect x="${sideX}" y="${setupY}" width="${sideW}" height="${sideH}" rx="6" fill="var(--bg-card)" stroke="${cuArchStack.setup.color}" stroke-width="1.5"/>`;
-  svg += `<text x="${sideX+10}" y="${setupY+20}" fill="${cuArchStack.setup.color}" font-size="12" font-weight="bold">&#x2699; ${cuArchStack.setup.name}</text>`;
-  svg += `<text x="${sideX+10}" y="${setupY+38}" fill="var(--text-dim)" font-size="11">${cuArchStack.setup.desc}</text>`;
-  svg += `<line x1="${sideX}" y1="${setupY+sideH/2}" x2="${svgW-60}" y2="${setupY+sideH/2-10}" stroke="${cuArchStack.setup.color}" stroke-width="1" opacity="0.5"/>`;
+  sideModules.forEach(m => {
+    html += `<div style="padding:12px;background:var(--bg-card);border-radius:8px;border:1px solid ${m.color}">
+      <div style="color:${m.color};font-size:13px;font-weight:bold;margin-bottom:6px">${m.icon} ${m.name}</div>
+      <div style="color:var(--text-dim);font-size:12px;margin-bottom:6px"><code>${m.desc}</code></div>
+      ${m.items.map(item => `<div style="color:var(--text-secondary);font-size:12px;padding:1px 0">&bull; ${item}</div>`).join('')}
+    </div>`;
+  });
 
-  // Approval panel (right side, at bottom)
-  const approvalY = lastLayerY + layerH + layerGap + 10;
-  svg += `<rect x="${sideX}" y="${approvalY}" width="${sideW}" height="${sideH}" rx="6" fill="var(--bg-card)" stroke="${cuArchStack.approval.color}" stroke-width="1.5"/>`;
-  svg += `<text x="${sideX+10}" y="${approvalY+20}" fill="${cuArchStack.approval.color}" font-size="12" font-weight="bold">&#x1f512; ${cuArchStack.approval.name}</text>`;
-  svg += `<text x="${sideX+10}" y="${approvalY+38}" fill="var(--text-dim)" font-size="11">${cuArchStack.approval.desc}</text>`;
+  html += '</div>';
 
-  // Legend
-  svg += `<text x="60" y="${svgH-20}" fill="var(--text-dim)" font-size="11">
-    <tspan fill="#00d4ff">L4</tspan> MCP Server →
-    <tspan fill="#7b2ff7">L3</tspan> Executor →
-    <tspan fill="#00ff88">L2</tspan> Native Modules →
-    <tspan fill="#ffd93d">L1</tspan> macOS System
-    <tspan fill="#ff6b6b">&#x1f6ab;</tspan> Gate
-    <tspan fill="#e74c3c">&#x2699;</tspan> Setup
-    <tspan fill="#c084fc">&#x1f512;</tspan> Approval
-  </text>`;
+  // Summary note
+  html += '<div style="margin-top:12px;padding:10px;background:var(--bg-tertiary);border-radius:6px;font-size:13px;color:var(--text-dim)">';
+  html += '<strong style="color:var(--accent)">数据流：</strong>queryLoop tool_use → MCP Client → MCP Server (L4) → Executor (L3) → Native modules (L2) → macOS API (L1)';
+  html += '</div>';
+
+  el.innerHTML = html;
+}
+
+function renderCuDataflow() {
+  const el = document.getElementById('cu-dataflow');
+  if (!el) return;
+
+  // Tool call flow diagram
+  const steps = [
+    { n:1, name:'queryLoop', desc:'模型返回 tool_use', color:'#7b2ff7', detail:'mcp__computer-use__mouse_move' },
+    { n:2, name:'partitionToolCalls', desc:'并发分组', color:'#00d4ff', detail:'mouse → serial, screenshot → parallel' },
+    { n:3, name:'MCP Client', desc:'stdio IPC', color:'#00d4ff', detail:'发送到 MCP Server 子进程' },
+    { n:4, name:'Executor.animatedMove', desc:'动画计算', color:'#7b2ff7', detail:'起点 → 终点，ease-out cubic' },
+    { n:5, name:'CFRunLoop.drain', desc:'事件泵', color:'#ffd93d', detail:'每帧 16.67ms' },
+    { n:6, name:'Native.setPosition', desc:'enigo 鼠标', color:'#00ff88', detail:'CGEvent 鼠标移动' },
+    { n:7, name:'tool_result', desc:'返回结果', color:'#00ff88', detail:'坐标确认 + 截图（可选）' },
+    { n:8, name:'上下文注入', desc:'queryLoop', color:'#ff6b6b', detail:'截图 base64 → ~50K-500K tokens' }
+  ];
+
+  const svgW = 1000, svgH = 200;
+  let svg = `<svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%;max-width:${svgW}px;display:block;margin:0 auto">
+    <defs><marker id="arrow-df" viewBox="0 0 10 7" refX="5" refY="3.5" markerWidth="7" markerHeight="5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="var(--border)"/></marker></defs>`;
+
+  steps.forEach((s, i) => {
+    const x = 20 + i * 122;
+    const w = 110, h = 140;
+    svg += `<rect x="${x}" y="30" width="${w}" height="${h}" rx="6" fill="var(--bg-card)" stroke="${s.color}" stroke-width="1.5"/>`;
+    svg += `<circle cx="${x+20}" cy="55" r="12" fill="${s.color}"/>`;
+    svg += `<text x="${x+20}" y="60" text-anchor="middle" fill="#000" font-size="11" font-weight="bold">${s.n}</text>`;
+    svg += `<text x="${x+10}" y="80" fill="${s.color}" font-size="12" font-weight="bold">${s.name}</text>`;
+    svg += `<text x="${x+10}" y="100" fill="var(--text-dim)" font-size="11">${s.desc}</text>`;
+    svg += `<text x="${x+10}" y="115" fill="var(--text-dim)" font-size="10" opacity="0.7">${s.detail}</text>`;
+
+    if (i < steps.length - 1) {
+      svg += `<line x1="${x+w}" y1="100" x2="${x+w+12}" y2="100" stroke="var(--border)" stroke-width="1.5" marker-end="url(#arrow-df)"/>`;
+    }
+  });
 
   svg += '</svg>';
 
-  // Add description below
+  // Legend
   let html = svg;
-  html += '<div style="margin-top:16px;padding:14px;background:var(--bg-tertiary);border-radius:8px">';
-  html += '<h4 style="color:var(--accent);font-size:14px;margin:0 0 12px">架构层次说明</h4>';
-  html += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;font-size:13px">';
-  html += '<div><strong style="color:#00d4ff">L4 MCP Server：</strong>子进程隔离，stdio IPC，工具定义 buildComputerUseTools()</div>';
-  html += '<div><strong style="color:#7b2ff7">L3 Executor：</strong>CLI 专用执行器工厂，mouse/keyboard/screenshot/app/display + drainRunLoop()</div>';
-  html += '<div><strong style="color:#00ff88">L2 Native：</strong>Rust enigo (键盘/鼠标) + Swift SCContentFilter (屏幕捕获)</div>';
-  html += '<div><strong style="color:#ffd93d">L1 macOS：</strong>CGEvent/SCStreamOutput/NSWorkspace/TCC 系统服务</div>';
-  html += '<div><strong style="color:#ff6b6b">Gate：</strong>GrowthBook + 订阅检查 + Monorepo 拒绝</div>';
-  html += '<div><strong style="color:#c084fc">Approval：</strong>TCC 权限面板 + App Allowlist</div>';
-  html += '</div></div>';
+  html += '<div style="margin-top:12px;display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--text-dim)">';
+  html += '<span><span style="background:#7b2ff7;padding:2px 6px;border-radius:3px;color:#fff;font-size:12px">CPU</span> 计算/处理</span>';
+  html += '<span><span style="background:#00d4ff;padding:2px 6px;border-radius:3px;color:#000;font-size:12px">IPC</span> 进程通信</span>';
+  html += '<span><span style="background:#00ff88;padding:2px 6px;border-radius:3px;color:#000;font-size:12px">Native</span> 系统调用</span>';
+  html += '<span><span style="background:#ff6b6b;padding:2px 6px;border-radius:3px;color:#fff;font-size:12px">Token</span> 上下文影响</span>';
+  html += '</div>';
 
   el.innerHTML = html;
 }
